@@ -72,3 +72,16 @@ card, gold card = Intrigue card, green card = draw a card, drop = water.
 | 8 | 1 water; if played by reaching 2 Spacing Guild influence: +1 spice. |
 | 9 | Draw a card -OR- pay 5 spice -> 1 VP. |
 | 10 | Lose 1 influence with a Faction of your choice (red ?) -> gain 1 influence with a Faction of your choice (gold ?); the same Faction is allowed, so dropping from 2 and climbing back re-triggers "reach 2" and plays the next Navigation card (user, 2026-10-16). |
+
+## Conspiracy
+
+Read from the card images on dunecardshub.com (2026-12-15). Engine: src/game/conspiracy/leaders.py.
+
+| Leader | ◆ | Passive | Signet Ring |
+|---|---|---|---|
+| Alia Atreides (House Atreides) | 2 | **Cult Leader** - you start with two fewer troops in your garrison. Round Start: gain a troop and add it to the Conflict. | **Saint Alia** - choose one: lose one of your troops -> 1 water; OR pay 1 spice -> for the rest of the game all your cards are Bene Gesserit cards; OR with 2+ Conspiracy cards in play: pay 1 Solari -> 1 Intrigue. |
+| Count Gorlu Synoche (House Synoche) | 1 | **Fierce Warriors** - Reveal Turn: +1 sword. | **Honorable Reputation** - gain 1 influence with a Faction where you have none. |
+| Edric | 2 | **Strange Form** - start with no water and without Signet Ring in your deck. **Hungry for Spice** - whenever you gain 3+ spice in a single turn: Conspiracy icon + draw a card. **Extensive Plans** - before the Conspiracy Draft, look at the top 3 Conspiracy cards, keep one, the others go to the bottom. | (no Signet Ring) |
+| Hayt | 3 | **Remembering the Past** - reach 2 Emperor influence: draw a card; reach 2 Spacing Guild influence: draw a card. **Mentat** - whenever you reveal your Signet Ring: 1 Solari. | **Ghola** - as you play it, you may copy the Agent box of an Imperium Row card costing 2 or less, OR pay 2 Solari to copy one costing 5 or less. |
+| Sand Spider | 2 | **Unpredictable** - Reveal Turn: retreat two of your troops -> Conspiracy icon. | **Sand Torpedo** - place your Sand Torpedo in the Conflict (a unit worth 1 strength); Conflict rewards you earn while it is there get +1 spice. |
+| Scytale | 3 | **Tleilaxu Servant** - the first time each round you send an Agent using grafted cards: 1 Solari. **Means to an End** - Reveal turn: spend 2 swords -> 1 spice and trash a card. | **Face Dance** - as you play it, you may give it Graft. If grafted: place a Spy. |

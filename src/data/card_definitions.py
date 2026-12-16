@@ -724,6 +724,9 @@ def setup_game(
     use_bloodlines: bool = False,
     ix_techs: bool = False,
     community_pool: bool = False,
+    use_conspiracy: bool = False,
+    cs_stoneburners: bool = True,
+    cs_edicts: bool = False,
 ) -> GameState:
     """
     Return a fully initialized GameState with round 1 started and hands dealt.
@@ -745,7 +748,9 @@ def setup_game(
         raise ValueError("num_players must be 2–4")
 
     gs = GameState(num_players=num_players, seed=seed, use_choam=use_choam,
-                   use_bloodlines=use_bloodlines, ix_techs=ix_techs)
+                   use_bloodlines=use_bloodlines, ix_techs=ix_techs,
+                   use_conspiracy=use_conspiracy, cs_stoneburners=cs_stoneburners,
+                   cs_edicts=cs_edicts)
     pool_ok = (lambda c: True) if community_pool else (lambda c: c.name not in NOT_UPRISING)
 
     imperium, intrigues = create_imperium_cards(), create_intrigue_deck()
@@ -757,6 +762,13 @@ def setup_game(
         intrigues += create_bloodlines_intrigues() + create_community_intrigues()
     imperium = with_imperium_copies([c for c in imperium if pool_ok(c)])
     intrigues = with_imperium_copies([c for c in intrigues if pool_ok(c)])
+    if use_conspiracy:
+        from src.game.conspiracy.cards import (
+            create_conspiracy_imperium_cards, create_conspiracy_intrigues,
+            create_conspirator_reserve, with_copies)
+        imperium += with_copies(create_conspiracy_imperium_cards())
+        intrigues += create_conspiracy_intrigues()
+        gs.reserve_conspirator = create_conspirator_reserve()
     gs.setup_conflict_deck(create_conflict_deck(gs.rng))
     gs.setup_imperium_deck(
         imperium,
@@ -782,6 +794,8 @@ def setup_game(
     for player in gs.players:
         if getattr(player, "leader", None) is not None:
             player.leader.apply_setup(player, gs)
+    if gs.cs is not None:
+        gs.cs.start_draft()                 # Conspiracy Draft (before round 1)
 
     # Leader setup choices (Steersman's Navigation cards, Kota's Tech) come
     # after every Leader is picked and BEFORE round 1: the Conflict isn't

@@ -93,6 +93,9 @@ class TurnType(Enum):
 # RL action types
 # ---------------------------------------------------------------------------
 
+DUNCAN_CONFLICT = "Conflict (Duncan Idaho)"   # uplift target: Duncan's Agent fighting in the Conflict
+
+
 class ActionType(Enum):
     AGENT_TURN           = "agent_turn"
     REVEAL_TURN          = "reveal_turn"
@@ -118,6 +121,8 @@ class ActionType(Enum):
     RESOLVE_BL_CHOICE    = "resolve_bl_choice"  # tech buy / commander / skill choices
     RESOLVE_CHOICE       = "resolve_choice"     # a "choose" inside a card / intrigue (choices.py)
     ACTIVATE_TECH        = "activate_tech"      # flip a once-per-round tech tile
+    # Conspiracy
+    CS_ACTION            = "cs_action"          # play a Conspiracy card / flip a chip / ...
 
 
 # Bonus printed on the 4th space of each influence track
@@ -133,6 +138,8 @@ class GameAction:
     player_id: int
     # AGENT_TURN
     card_name: Optional[str]          = None
+    # Conspiracy Graft: the second card played together with card_name
+    graft_card_name: Optional[str]    = None
     space_name: Optional[str]         = None
     use_gather_intelligence: bool     = False
     use_infiltrate: bool              = False
@@ -179,6 +186,8 @@ class GameAction:
             extra += f", choice={self.choice}"
         # every field that tells two legal moves apart must show here: search,
         # the UI and the replay match moves across game copies by repr
+        if self.graft_card_name:
+            extra += f", graft={self.graft_card_name}"
         if self.use_infiltrate:
             extra += ", infiltrate"
         if self.use_gather_intelligence:
@@ -327,6 +336,9 @@ class GameState:
         use_choam: bool = True,
         use_bloodlines: bool = False,
         ix_techs: bool = False,
+        use_conspiracy: bool = False,
+        cs_stoneburners: bool = True,
+        cs_edicts: bool = False,
     ):
         if not (2 <= num_players <= 4):
             raise ValueError("GameState supports 2–4 players.")
@@ -467,6 +479,15 @@ class GameState:
             from src.game.bloodlines.rules import Bloodlines
             self.bl = Bloodlines(self, ix_techs=ix_techs)
 
+        # ===== CONSPIRACY (cards, chips, Graft, VP goal 10/11) =====
+        self.use_conspiracy = use_conspiracy
+        self.cs = None
+        self.vp_goal = VP_TO_WIN
+        if use_conspiracy:
+            from src.game.conspiracy.rules import Conspiracy
+            self.cs = Conspiracy(self, stoneburners=cs_stoneburners, edicts=cs_edicts)
+            self.vp_goal = self.cs.vp_goal
+
     # -----------------------------------------------------------------------
     # Setup helpers
     # -----------------------------------------------------------------------
@@ -604,7 +625,7 @@ class GameState:
             p = self.players[player_id]
             persuasion = self.persuasion_pool[player_id]
             for card in self.imperium_row:
-                if card.cost <= persuasion:
+                if self.row_cost(player_id, card) <= persuasion:
                     actions.append(GameAction(ActionType.ACQUIRE_CARD,
                                               player_id,
                                               acquire_card_name=card.name))
@@ -626,6 +647,10 @@ class GameState:
                         if self.intrigue_cost_payable(player_id, ic):
                             actions.append(GameAction(ActionType.PLAY_INTRIGUE, player_id,
                                                       intrigue_card_name=ic.name))
+            if getattr(self, "reserve_conspirator", None):
+                if self.reserve_conspirator[-1].cost <= persuasion:
+                    actions.append(GameAction(ActionType.ACQUIRE_RESERVE, player_id,
+                                              reserve_type="conspirator"))
             if self.reserve_spice_must_flow:
                 smf = self.reserve_spice_must_flow[-1]
                 if smf.cost <= persuasion:
@@ -643,6 +668,7 @@ class GameState:
             # a deploy from the Reveal turn (Holy War, Ruthless Leadership, ...):
             # any time, several times, troops gained this Reveal turn count
             actions += self._open_deploy_actions(player_id)
+            actions += self._cs_actions(player_id)
             actions.append(GameAction(ActionType.END_REVEAL, player_id))
             return actions
 
@@ -663,17 +689,14 @@ class GameState:
                 actions += self._open_deploy_actions(player_id)
                 actions += self._late_flip_actions(player_id)
                 actions += self._late_bl_actions(player_id)
+                actions += self._cs_actions(player_id)
                 actions.append(GameAction(ActionType.END_TURN, player_id))
                 return actions
 
             # Agent turn: one action per valid (card, space, option, spy-mod) combo
             if p.agents_available > 0 and not_revealed:
-                seen_cards = set()
-                for card in p.hand:
-                    if card.name in seen_cards:       # identical duplicates → one entry
-                        continue
-                    seen_cards.add(card.name)
-                    for space in self.get_legal_agent_spaces(player_id, card):
+                for card, graft in self._agent_card_plays(player_id):
+                    for space in self.get_legal_agent_spaces(player_id, card, graft):
                         options = self.get_space_options(player_id, space)
                         can_gi  = self.can_gather_intelligence(player_id, space)
                         can_inf = self.can_infiltrate(player_id, space)
@@ -705,6 +728,7 @@ class GameState:
                                     card_name=card.name, space_name=space,
                                     space_option=opt,
                                     use_gather_intelligence=gi, use_infiltrate=inf,
+                                    graft_card_name=graft.name if graft is not None else None,
                                 ))
 
             # Plot Intrigue cards may be played on your own Agent/Reveal turn
@@ -722,6 +746,8 @@ class GameState:
                         player_id, agent_turn=p.agents_available > 0):
                     actions.append(GameAction(ActionType.ACTIVATE_TECH, player_id,
                                               choice=name))
+
+            actions += self._cs_actions(player_id)
 
             # Reveal turn is always available if not yet revealed
             if not_revealed:
@@ -741,6 +767,9 @@ class GameState:
                         if self.intrigue_cost_payable(player_id, ic):
                             actions.append(GameAction(ActionType.PLAY_INTRIGUE, player_id,
                                                       intrigue_card_name=ic.name))
+                if self.cs:
+                    actions += [GameAction(ActionType.CS_ACTION, player_id, choice=c)
+                                for c in self.cs.actions(player_id, combat=True)]
                 actions.append(GameAction(ActionType.COMBAT_PASS, player_id))
             else:
                 actions.append(GameAction(ActionType.NO_OP, player_id))
@@ -825,6 +854,8 @@ class GameState:
             info["error"] = str(exc)
         if self.bl:
             self.bl.sync(bl_before)
+        if self.cs:
+            self.cs.after_step()
 
         # Combat strength is derived (units + revealed swords), so refresh it
         # after anything done during the Combat phase: a choice inside a
@@ -1156,6 +1187,8 @@ class GameState:
             self.bl.resolve_choice(pid, action.choice)
         elif at == ActionType.ACTIVATE_TECH and self.bl:
             self.bl.activate(pid, action.choice)
+        elif at == ActionType.CS_ACTION and self.cs:
+            self.cs.do_action(pid, action.choice)
         # NO_OP: do nothing
 
     def _step_agent_turn(self, action: GameAction) -> None:
@@ -1164,7 +1197,17 @@ class GameState:
         card = next((c for c in p.hand if c.name == action.card_name), None)
         if card is None:
             raise ValueError(f"Card '{action.card_name}' not in player {pid}'s hand")
-        ok, reason = self.can_send_agent(pid, action.space_name, card)
+        graft = None
+        if action.graft_card_name:
+            graft = next((c for c in p.hand if c.name == action.graft_card_name
+                          and c is not card), None)
+            if graft is None:
+                raise ValueError(f"Graft card '{action.graft_card_name}' not in hand")
+            if not self.can_graft(pid, card, graft):
+                raise ValueError("These two cards can't be grafted")
+        elif self.must_graft(pid, card):
+            raise ValueError(f"{card.name} has Graft: it must be played with another card")
+        ok, reason = self.can_send_agent(pid, action.space_name, card, graft)
         if not ok:
             raise ValueError(reason)
         self.apply_agent_turn(
@@ -1172,6 +1215,7 @@ class GameState:
             infiltrate=action.use_infiltrate,
             gather_intelligence=action.use_gather_intelligence,
             space_option=action.space_option,
+            graft=graft,
         )
         self.current_turn_type = TurnType.AGENT
         self._agent_turn_open  = pid
@@ -1223,6 +1267,8 @@ class GameState:
             else:
                 keep.append((conds, p))
         self._pending_reveal_conditionals = keep
+        if self.cs:
+            self.cs.on_reveal_end(pid)
         self.update_combat_strength(pid)
         # Recall in-play cards and reset swords (mark_reveal_complete does both)
         self.mark_reveal_complete(pid)
@@ -1256,15 +1302,17 @@ class GameState:
         card = next((c for c in self.imperium_row if c.name == action.acquire_card_name), None)
         if card is None:
             raise ValueError(f"Card '{action.acquire_card_name}' not in Imperium row")
-        if card.cost > self.persuasion_pool[pid]:
-            raise ValueError(f"Insufficient persuasion ({self.persuasion_pool[pid]}) for '{card.name}' (cost {card.cost})")
-        self.persuasion_pool[pid] -= card.cost
+        cost = self.row_cost(pid, card)
+        if cost > self.persuasion_pool[pid]:
+            raise ValueError(f"Insufficient persuasion ({self.persuasion_pool[pid]}) for '{card.name}' (cost {cost})")
+        self.persuasion_pool[pid] -= cost
         self.acquire_card(pid, card)
 
     def _step_acquire_reserve(self, action: GameAction) -> None:
         pid = action.player_id
         rtype = action.reserve_type
         stack = (self.reserve_prepare_the_way if rtype == "prepare_the_way"
+                 else self.reserve_conspirator if rtype == "conspirator"
                  else self.reserve_spice_must_flow)
         if not stack:
             raise ValueError(f"Reserve '{rtype}' is empty")
@@ -1954,6 +2002,8 @@ class GameState:
         self.persuasion_pool[player_id] = self.persuasion_pool.get(player_id, 0) + amount
         if self.bl:
             self.bl.on_persuasion(player_id, amount)
+        if self.cs:
+            self.cs.on_persuasion(player_id, amount)
 
     def spend_persuasion(self, player_id: int, amount: int) -> bool:
         if self.persuasion_pool.get(player_id, 0) < amount:
@@ -2002,6 +2052,9 @@ class GameState:
         for p in self.players:
             if p.leader is not None:
                 p.leader.trigger("on_round_start", p, self)
+        if self.cs:
+            self.cs.turn_no += 1
+            self.cs.on_round_start()
 
         self.phase                = Phase.PLAYER_TURNS
         self.current_turn_idx     = 0
@@ -2022,6 +2075,11 @@ class GameState:
                     return pid
             actor = self._current_combat_actor()
             return actor if actor is not None else self.turn_order[0]
+        if self.cs is not None and self.cs.round_start_wait \
+                and self.phase == Phase.PLAYER_TURNS:
+            w = self.cs.current_wait_player()
+            if w is not None:
+                return w
         if self.current_turn_idx >= len(self.turn_order):
             return self.turn_order[0]
         return self.turn_order[self.current_turn_idx]
@@ -2045,6 +2103,8 @@ class GameState:
         # end with it, so a Plot Intrigue played at the start of the next
         # (Reveal) turn deploys on that turn's own terms
         ended = self.players[self.turn_order[self.current_turn_idx]]
+        if self.cs:
+            self.cs.on_turn_change(ended.id)
         ended.no_deploy_this_turn = False
         ended.troops_recruited_this_turn = 0
         ended.deploy_budget_this_turn = 0
@@ -2066,6 +2126,8 @@ class GameState:
                 return
 
     def _begin_combat_phase(self) -> None:
+        if self.cs:
+            self.cs.on_combat_start()
         self.phase                      = Phase.COMBAT
         self.combat_intrigue_pass_count = 0
         self.last_combat_actor          = None
@@ -2124,11 +2186,88 @@ class GameState:
     # Agent turn
     # -----------------------------------------------------------------------
 
+    def card_agent_icons(self, player_id: int, card: Card) -> Set[str]:
+        """Agent icons a card has for this player right now (printed + granted)."""
+        player = self.players[player_id]
+        card_icons = {s.value for s in card.access_symbols}
+        if self.bl:
+            card_icons |= self.bl.extra_icons(player_id, card)
+        if self.cs:
+            card_icons |= self.cs.extra_icons(player_id, card)
+        extra = getattr(player, "extra_icons_this_turn", None)
+        if extra and (card.access_symbols or self.cs is not None):
+            card_icons |= set(extra)                 # Twisted Intrigue / Envoy Team
+        if (player.leader is not None and player.leader.card_spy_icon
+                and card.access_symbols):
+            card_icons.add("spy")                    # Gaius Helen Mohiam
+        return card_icons
+
+    # ----- Conspiracy: Graft --------------------------------------------
+    def must_graft(self, player_id: int, card: Card) -> bool:
+        """A Graft card can't be played alone."""
+        return bool(getattr(card, "cs_graft", False))
+
+    def can_graft(self, player_id: int, a: Card, b: Card) -> bool:
+        if self.cs is None or a is b:
+            return False
+        if getattr(a, "cs_graft", False) or getattr(b, "cs_graft", False):
+            return True
+        if self.cs.graft_any(player_id):           # Envoy Team
+            return True
+        p = self.players[player_id]
+        if p.leader is not None and p.leader.name == "Scytale" and \
+                "Signet Ring" in (a.name, b.name):  # Face Dance: the Ring may have Graft
+            return True
+        if p.leader is not None and p.leader.name == "Hayt" and \
+                "Signet Ring" in (a.name, b.name):  # Ghola copying a Graft card (FAQ)
+            from src.game.conspiracy.leaders import hayt_ghola_options
+            return bool(hayt_ghola_options(p, self, graft_only=True))
+        return False
+
+    def _agent_card_plays(self, player_id: int) -> List[Tuple[Card, Optional[Card]]]:
+        """(card, graft partner or None) for every distinct way to play cards
+        on an Agent turn."""
+        p = self.players[player_id]
+        out: List[Tuple[Card, Optional[Card]]] = []
+        seen = set()
+        for card in p.hand:
+            if card.name in seen:                 # identical duplicates -> one entry
+                continue
+            seen.add(card.name)
+            if not self.must_graft(player_id, card):
+                out.append((card, None))
+        if self.cs is None:
+            return out
+        pairs = set()
+        hand = list(p.hand)
+        for i, a in enumerate(hand):
+            for b in hand[i + 1:]:
+                key = tuple(sorted((a.name, b.name)))
+                if key in pairs or not self.can_graft(player_id, a, b):
+                    continue
+                pairs.add(key)
+                first, second = (a, b) if a.name <= b.name else (b, a)
+                out.append((first, second))
+        return out
+
+    def row_cost(self, player_id: int, card: Card) -> int:
+        """Persuasion cost of an Imperium Row card for this player."""
+        if self.cs is not None:
+            return self.cs.row_cost(player_id, card)
+        return card.cost
+
+    def _cs_actions(self, player_id: int) -> List["GameAction"]:
+        if self.cs is None:
+            return []
+        return [GameAction(ActionType.CS_ACTION, player_id, choice=c)
+                for c in self.cs.actions(player_id)]
+
     def can_send_agent(
         self,
         player_id: int,
         space_name: str,
         card: Card,
+        graft: Optional[Card] = None,
     ) -> Tuple[bool, str]:
         if space_name not in ALL_BOARD_SPACES:
             return False, f"Unknown board space: {space_name}"
@@ -2141,19 +2280,24 @@ class GameState:
         if space_name in LEADER_SPACES and not self._leader_space_active(space_name):
             return False, f"{space_name} is not in this game"
         required_icon = BOARD_SPACE_ICONS[space_name]
-        card_icons    = {s.value for s in card.access_symbols}
-        if self.bl:
-            card_icons |= self.bl.extra_icons(player_id, card)
-        extra = getattr(player, "extra_icons_this_turn", None)
-        if extra and card.access_symbols:
-            card_icons |= set(extra)                 # Twisted Intrigue: Resourceful
-        if (player.leader is not None and player.leader.card_spy_icon
-                and card.access_symbols):
-            card_icons.add("spy")                    # Gaius Helen Mohiam
+        if self.cs is None:
+            card_icons    = {s.value for s in card.access_symbols}
+            if self.bl:
+                card_icons |= self.bl.extra_icons(player_id, card)
+            extra = getattr(player, "extra_icons_this_turn", None)
+            if extra and card.access_symbols:
+                card_icons |= set(extra)                 # Twisted Intrigue: Resourceful
+            if (player.leader is not None and player.leader.card_spy_icon
+                    and card.access_symbols):
+                card_icons.add("spy")                    # Gaius Helen Mohiam
+        else:
+            card_icons = self.card_agent_icons(player_id, card)
+            if graft is not None:                        # either card's icons
+                card_icons |= self.card_agent_icons(player_id, graft)
 
         has_matching_icon = required_icon in card_icons
         if (not has_matching_icon and required_icon == "emperor"
-                and card.access_symbols            # must be an agent-playable card
+                and (card.access_symbols or graft is not None)  # an agent-playable card
                 and getattr(player, "grant_emperor_access_this_turn", False)):
             has_matching_icon = True                 # Emperor's Invitation
         has_spy_icon      = (
@@ -2172,7 +2316,9 @@ class GameState:
 
         _ignore_gates = (
             getattr(player, "ignore_influence_gates_this_turn", False)
-            or any("ignore_influence_gates" in e for e in card.agent_effects))
+            or any("ignore_influence_gates" in e for e in card.agent_effects)
+            or (graft is not None
+                and any("ignore_influence_gates" in e for e in graft.agent_effects)))
         if player.leader is not None and space_name in player.leader.ignore_gates:
             _ignore_gates = True                     # Liet Kynes: Sietch Tabr
         if space_name in INFLUENCE_GATED_SPACES and not _ignore_gates:
@@ -2183,15 +2329,16 @@ class GameState:
                     f"(player has {player.influence[faction]})"
                 )
 
+        playing = tuple(c for c in (card, graft) if c is not None)
         if space_name in BOARD_SPACE_MANDATORY_COSTS:
-            cost = self._space_cost(player_id, space_name)
+            cost = self._space_cost(player_id, space_name, playing)
             if not player.can_afford(cost):
                 return False, f"Cannot afford {cost} to visit {space_name}"
 
         if space_name == "Swordmaster":
             if player.has_swordmaster:
                 return False, "Player already has a Swordmaster"
-            if player.solari < self._swordmaster_cost(player_id):
+            if player.solari < self._swordmaster_cost(player_id, playing):
                 return False, f"Cannot afford Swordmaster ({self._swordmaster_cost(player_id)} solari)"
 
         return True, ""
@@ -2230,6 +2377,7 @@ class GameState:
         infiltrate: bool            = False,
         gather_intelligence: bool   = False,
         space_option: Optional[str] = None,
+        graft: Optional[Card]       = None,
     ) -> None:
         """
         Execute an Agent turn in FAQ-mandated order:
@@ -2277,17 +2425,22 @@ class GameState:
         if player.leader is not None:
             player.leader.reset_per_turn()
             player.leader.trigger("on_agent_turn_start", player, self)
+        cards_now = [card] + ([graft] if graft is not None else [])
+        if self.cs:
+            self.cs.on_agent_turn_start(player_id, cards_now)
         try:
-            # 1. Play card
-            player.play_card_as_agent(card, icons_checked=True)
+            # 1. Play card (Graft: both cards)
+            for c_now in cards_now:
+                player.play_card_as_agent(c_now, icons_checked=True)
             if player.leader is not None:
-                player.leader.trigger("on_card_played", player, self, card)
-                if card.name == "Signet Ring" and player.leader.name == "Shaddam Corrino IV":
-                    player.no_deploy_this_turn = True
+                for c_now in cards_now:
+                    player.leader.trigger("on_card_played", player, self, c_now)
+                    if c_now.name == "Signet Ring" and player.leader.name == "Shaddam Corrino IV":
+                        player.no_deploy_this_turn = True
 
             # 2. Pay mandatory cost + place agent
             if space_name in BOARD_SPACE_MANDATORY_COSTS:
-                player.pay_cost(self._space_cost(player_id, space_name))
+                player.pay_cost(self._space_cost(player_id, space_name, tuple(cards_now)))
             if self.agent_on_space.get(space_name) is None:
                 self.agent_on_space[space_name] = player_id
             else:                                   # Infiltrated: both Agents are there
@@ -2314,11 +2467,13 @@ class GameState:
             try:
                 self._defer_source = space_name
                 self._apply_board_space_effects(player_id, space_name, space_option)
-                self._defer_source = card.name
-                EffectResolver.resolve_agent_effects(card, player, self)
+                for c_now in cards_now:
+                    self._defer_source = c_now.name
+                    EffectResolver.resolve_agent_effects(c_now, player, self)
                 # Signet Ring: the Leader's ability is the card's Agent box,
                 # resolved once the Agent is on its space
-                if (card.name == "Signet Ring" and player.leader is not None
+                if (any(c_now.name == "Signet Ring" for c_now in cards_now)
+                        and player.leader is not None
                         and player.leader.signet is not None):
                     self._defer_source = "Signet Ring"
                     if getattr(self, "leader_log", None) is not None:
@@ -2345,6 +2500,10 @@ class GameState:
                 if other.id != player_id and other.leader is not None:
                     other.leader.trigger("on_other_agent_placed", other, self, player_id, space_name)
 
+            # 8b'. Conspiracy: ongoing agent effects, Imperial Keep
+            if self.cs:
+                self.cs.on_agent_placed(player_id, space_name, cards_now)
+
             # 8c. Bloodlines: tech purchase (green space) / commander recruit
             if self.bl:
                 self.bl.on_agent_placed(player_id, space_name, card)
@@ -2370,10 +2529,16 @@ class GameState:
         """Tuek's Sietch exists only when someone plays Esmar Tuek."""
         return space_name in getattr(self, "leader_spaces", set())
 
-    def _space_cost(self, player_id: int, space_name: str) -> Dict:
-        """Mandatory cost to visit a space (Navigation Chamber: 1 less)."""
+    def _space_cost(self, player_id: int, space_name: str, playing=()) -> Dict:
+        """Mandatory cost to visit a space (Navigation Chamber: 1 less;
+        Conspiracy's Guild Negotiator: 1 less)."""
         cost = BOARD_SPACE_MANDATORY_COSTS.get(space_name, {})
-        return self.bl.space_cost(player_id, cost) if self.bl else cost
+        cost = self.bl.space_cost(player_id, cost) if self.bl else cost
+        if self.cs:
+            if not playing:
+                playing = tuple(getattr(self.players[player_id], "cs_played_now", ()) or ())
+            cost = self.cs.space_cost(player_id, cost, playing)
+        return cost
 
     def _apply_board_space_effects(
         self, player_id: int, space_name: str, space_option: Optional[str] = None
@@ -2457,12 +2622,17 @@ class GameState:
     # Special board space resolutions
     # -----------------------------------------------------------------------
 
-    def _swordmaster_cost(self, player_id: Optional[int] = None) -> int:
+    def _swordmaster_cost(self, player_id: Optional[int] = None, playing=()) -> int:
         any_has_sm = any(pl.has_swordmaster for pl in self.players)
         base = SWORDMASTER_COST_AFTER if any_has_sm else SWORDMASTER_COST_FIRST
         if player_id is not None and self.players[player_id].leader is not None:
             base = max(0, base - self.players[player_id].leader.swordmaster_discount)
-        return base - self._nav_discount(player_id, "solari", base)
+        base = base - self._nav_discount(player_id, "solari", base)
+        if self.cs and player_id is not None:
+            if not playing:
+                playing = tuple(getattr(self.players[player_id], "cs_played_now", ()) or ())
+            base = self.cs.space_cost(player_id, {"solari": base}, playing)["solari"]
+        return base
 
     def _nav_discount(self, player_id: Optional[int], res: str, amount: int) -> int:
         """Navigation Chamber: a board space costs 1 spice or 1 solari less -
@@ -2647,6 +2817,8 @@ class GameState:
             EffectResolver.resolve_reveal_effects(card, player, self)
         if self.bl:
             self.bl.on_reveal(player_id, cards_to_reveal)
+        if self.cs:
+            self.cs.on_reveal(player_id, cards_to_reveal)
 
         troops    = self.troops_in_conflict.get(player_id, 0)
         sandworms = self.sandworms_in_conflict.get(player_id, 0)
@@ -2776,15 +2948,20 @@ class GameState:
         """Acquired cards go to the discard pile - or on top of the deck with
         Spaceport (always taken: a fresh card is drawn sooner)."""
         p = self.players[player_id]
-        if self.bl and (self.bl.has(player_id, "Spaceport")
-                        or getattr(p, "bl_topdeck", False)):   # Recruitment Mission
+        if (self.bl and (self.bl.has(player_id, "Spaceport")
+                         or getattr(p, "bl_topdeck", False))   # Recruitment Mission
+                or (self.cs and self.cs.topdeck(player_id))):  # Circle of Conspirators
             p.deck.append(card)             # deck.pop() draws from the end
         else:
             p.discard.append(card)
+        if self.cs:
+            self.cs.on_acquire(player_id, card)
 
     def acquire_reserve_card(self, player_id: int, card_type: str) -> bool:
         if card_type == "prepare_the_way":
             stack = self.reserve_prepare_the_way
+        elif card_type == "conspirator":
+            stack = getattr(self, "reserve_conspirator", [])
         elif card_type == "spice_must_flow":
             stack = self.reserve_spice_must_flow
         else:
@@ -2952,6 +3129,8 @@ class GameState:
             winner_p = self.players[conflict_card_goes_to]
             if self.bl:
                 self.bl.on_win_conflict(conflict_card_goes_to)
+            if self.cs:
+                self.cs.on_win_conflict(conflict_card_goes_to)
             if winner_p.leader is not None:
                 winner_p.leader.trigger("on_combat_win", winner_p, self, conflict)
 
@@ -3000,6 +3179,10 @@ class GameState:
     def _apply_combat_reward(self, player_id: int, reward: Dict, conflict: Conflict) -> None:
         if not reward:
             return
+        if self.cs:                                # Sand Spider's Sand Torpedo
+            bonus = self.cs.combat_reward_bonus(player_id)
+            if bonus:
+                EffectResolver.resolve_single_effect(dict(bonus), self.players[player_id], self)
         player = self.players[player_id]
         for key, value in reward.items():
             if key == "control":
@@ -3148,6 +3331,8 @@ class GameState:
         old_inf = player.influence[faction]
         player.gain_influence(faction, amount, self)
         new_inf = player.influence[faction]
+        if self.cs and new_inf > old_inf:
+            self.cs.on_influence_gained(player_id, faction, new_inf - old_inf)
 
         # "reach 2 influence" (rulebook p.17: passing 2 counts; only going up)
         if old_inf < 2 <= new_inf and player.leader is not None:
@@ -3493,10 +3678,22 @@ class GameState:
     def _uplift_targets(self, player_id: int) -> List[str]:
         """Spaces holding one of this player's OTHER agents (not the one just
         placed — e.g. not Imperial Privilege / not where Steersman went)."""
-        return [sp for sp, occ in self.agent_on_space.items()
-                if occ == player_id and sp != getattr(self, "_current_agent_space", None)]
+        out = [sp for sp, occ in self.agent_on_space.items()
+               if occ == player_id and sp != getattr(self, "_current_agent_space", None)]
+        if getattr(self, "duncan_in_conflict", {}).get(player_id) and \
+                getattr(self, "_duncan_fray_space", {}).get(player_id) != getattr(self, "_current_agent_space", None):
+            out.append(DUNCAN_CONFLICT)    # FAQ: Duncan's Agent in the Conflict can be recalled
+        return out
 
     def uplift_agent(self, player_id: int, space_name: str) -> bool:
+        if space_name == DUNCAN_CONFLICT:
+            if space_name not in self._uplift_targets(player_id):
+                return False
+            self.duncan_in_conflict = dict(self.duncan_in_conflict)
+            self.duncan_in_conflict.pop(player_id, None)
+            self.update_combat_strength(player_id)
+            self.players[player_id].uplift_agent()
+            return True
         if self.agent_on_space.get(space_name) != player_id:
             return False
         if space_name == getattr(self, "_current_agent_space", None):
@@ -3548,7 +3745,7 @@ class GameState:
             return True
         deck_empty    = not self.conflict_deck and self.current_conflict is None
         rounds_done   = self.round >= MAX_ROUNDS
-        vp_threshold  = any(p.victory_points >= VP_TO_WIN for p in self.players)
+        vp_threshold  = any(p.victory_points >= self.vp_goal for p in self.players)
         if deck_empty or rounds_done or vp_threshold:
             self.game_over = True
             self.phase     = Phase.GAME_OVER
@@ -3556,6 +3753,9 @@ class GameState:
             if self.bl:
                 with self.vp_context("Tech (endgame)"):
                     self.bl.endgame()
+            if self.cs:
+                with self.vp_context("Conspiracy (endgame)"):
+                    self.cs.endgame()
             self._resolve_endgame_intrigues()
             self._resolve_endgame_battle_icons()
             self._endgame_vp_gained = {
@@ -3617,10 +3817,11 @@ class GameState:
     # Utility
     # -----------------------------------------------------------------------
 
-    def get_legal_agent_spaces(self, player_id: int, card: Card) -> List[str]:
+    def get_legal_agent_spaces(self, player_id: int, card: Card,
+                               graft: Optional[Card] = None) -> List[str]:
         legal = []
         for space in UPRISING_BOARD:              # fixed order (not the set)
-            ok, _ = self.can_send_agent(player_id, space, card)
+            ok, _ = self.can_send_agent(player_id, space, card, graft)
             if ok:
                 legal.append(space)
         return legal

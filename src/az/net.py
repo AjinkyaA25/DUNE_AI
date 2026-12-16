@@ -19,10 +19,12 @@ SHAPES = {"W1": (STATE_DIM, H), "b1": (H,), "W2": (H, H), "b2": (H,),
           "pw": (HP,), "pc": (1,)}
 
 
-def init_params(seed: int = 0) -> dict:
+def init_params(seed: int = 0, state_dim: int = STATE_DIM) -> dict:
+    """state_dim: src/az/encode.state_dim(conspiracy) for Conspiracy nets."""
     rng = np.random.default_rng(seed)
     out = {}
-    for k, s in SHAPES.items():
+    shapes = dict(SHAPES, W1=(state_dim, H))
+    for k, s in shapes.items():
         if len(s) == 2:
             out[k] = (rng.normal(0, 1.0 / np.sqrt(s[0]), s)).astype(np.float32)
         else:

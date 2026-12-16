@@ -60,6 +60,71 @@ opponent line-up, how often your moves matched the AI's, and your most common
 differences. Only one server can run at a time; if the page doesn't change
 after an update, stop the running server (Ctrl+C) and start it again.
 
+## Dune: Imperium – Conspiracy
+
+Uprising + Bloodlines + **Conspiracy** (Conspiracy cards and chips, the draft,
+Graft, the Imperial Keep, Stoneburners, the Conspirator reserve, the
+Imperium / Intrigue cards dunecardshub.com lists (43 / 12 of the box's 46 / 16),
+the 6 new Leaders,
+optional Imperial Edicts). Raids are not modelled. Rules notes and every
+simplification: `src/game/conspiracy/CONSPIRACY.md`.
+
+**Play in the browser:** double-click `play_in_browser.bat` (or run
+`.venv/Scripts/python.exe ui/server.py`) and open http://localhost:8765.
+New game starts with Bloodlines, **Conspiracy** and **Imperial Edicts**
+ticked (4 players). The Conspiracy panel under your hand shows your secret
+Conspiracy cards (click to play), your chips (click to flip), the Imperial
+Keep / Stoneburner and the Edict. Graft plays appear as
+“Card A + Card B (Graft) → space”. Opponents (pick per seat): Search with
+the Conspiracy-aware heuristic (8 playouts, recommended; 24 playouts,
+strongest but slow), the plain heuristic, or the self-play network in
+`models_cs/` once one exists. The Uprising networks (PPO / AlphaZero) can't
+read Conspiracy cards, so they aren't offered there. Card art loads from
+dunecardshub.com (needs internet).
+
+**4 players only for the AI:** the Conspiracy network and its training are
+4-player (`src/az/cs_encode.py` refuses other player counts); the browser
+table is always 4 players.
+
+**Leader rulings from the Comprehensive Rules FAQ** (beyond the card text):
+Hayt's Ghola uses the row cost after Unlock Memories, and copies a Graft card
+only with the Ring grafted to another card from your hand; Duncan Idaho's
+Agent in the Conflict can be recalled (e.g. Imperial Privilege), except on
+the turn it went in; Edric / Y'rkoon "Hungry for Spice" never triggers in a
+Combat turn; a free flip of a starting chip (Sand Spider, Edric) still draws
+two new chips; Chani's Tactics track resets without carrying extra troops;
+Feyd's Signet does nothing at the end of his track; Fenring gets no Solari
+for trashing an Intrigue; Shaddam's no-deploy applies from the moment the
+Ring is played.
+
+**In code:**
+
+```python
+from src.data.card_definitions import setup_game
+gs = setup_game(num_players=4, use_bloodlines=True, use_conspiracy=True,
+                cs_edicts=False, cs_stoneburners=True)
+```
+
+**Self-play network (learns only from its own games):**
+
+```bash
+# from scratch (AlphaZero-style: search + self-play, src/az/)
+python -m src.az.train --conspiracy --workers 8 --per-gen 2000 --task-games 50 \
+    --sims 32 --p-full 0.05 --eps 0.08 --eps-min 0.02 --eps-decay 40
+# or start from your Uprising AlphaZero net (its input layer is widened)
+python -m src.az.train --conspiracy --init models_az/net_<gen>.npz ...
+```
+
+Writes `models_cs/net_<gen>.npz` + `models_cs/log.jsonl` (one line per
+generation: VP, game length, losses, and every 3rd generation `eval_policy`:
+the net's win share vs three rule-based AIs). Uses PyTorch (GPU if present);
+without PyTorch it trains with the NumPy trainer (`src/az/np_train.py`,
+`--numpy` to force it). Rerunning the same command resumes. Add `--edicts` to
+train with Imperial Edicts. Play the net: agent spec `az:S32:net=models_cs/net_<gen>.npz`.
+
+Tests: `python -m pytest tests/test_conspiracy.py`; random games:
+`python scratch_cs_smoke.py 100 4`; rule-based AIs: `python scratch_cs_heur.py 20 heuristic`.
+
 ## Train by self-play
 
 ```bash

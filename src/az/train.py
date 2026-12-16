@@ -41,8 +41,10 @@ def eval_game(args):
     net = AZNet.load(net_path)
     rng = np.random.default_rng(10_000_000 + g)
     seat = g % 4
-    gs = setup_game(num_players=4, seed=5_000_000 + g, neutral_leaders=True, use_bloodlines=True)
-    heur = {i: make_agent(HEUR, seed=g * 4 + i) for i in range(4) if i != seat}
+    from src.az.selfplay import game_setup
+    gs = setup_game(num_players=4, seed=5_000_000 + g, use_bloodlines=True, **game_setup())
+    heur = {i: make_agent(os.environ.get("AZ_EVAL_OPP", HEUR), seed=g * 4 + i)
+            for i in range(4) if i != seat}
     steps = 0
     vp_r6 = None
     while not gs.game_over and steps < 4000:
@@ -119,13 +121,18 @@ def load_buffer(paths, fast_repeat: int = 0):
                     rows = np.concatenate([rows] + [np.flatnonzero(z["vfw"])] * fast_repeat)
                 VS.append(z["vs"][rows]); VZ.append(z["vz"][rows])
     cat = lambda L, shape, dt: np.concatenate(L) if L else np.zeros(shape, dt)
-    return (cat(S, (0, STATE_DIM), np.float16), cat(Z, (0, 4), np.float32),
+    from src.az.encode import state_dim
+    SD = state_dim(os.environ.get("AZ_CONSPIRACY", "0") == "1")
+    return (cat(S, (0, SD), np.float16), cat(Z, (0, 4), np.float32),
             cat(D, (0, A_CAP, DENSE_DIM), np.float16), cat(I, (0, A_CAP, MAX_IDX), np.int16),
             cat(P, (0, A_CAP), np.float32), cat(VS, (0, STATE_DIM), np.float16),
             cat(VZ, (0, 4), np.float32))
 
 
 def train(params, buf, steps, batch, lr, device):
+    if device == "numpy":                     # no PyTorch: the NumPy trainer
+        from src.az.np_train import train_numpy
+        return train_numpy(params, buf, steps, batch, lr)
     import torch
     import torch.nn.functional as F
     t = {k: torch.tensor(v, device=device, requires_grad=True) for k, v in params.items()}
@@ -242,13 +249,43 @@ def main():
                     help="extra copies of the winner's positions from games that ended by round 8")
     ap.add_argument("--speed", type=float, default=0.0,
                     help="winner bonus per round the game ended before round 10")
+    ap.add_argument("--conspiracy", action="store_true",
+                    help="self-play Dune: Imperium - Conspiracy (Uprising + Bloodlines + "
+                         "Conspiracy), 4 players; default --out models_cs")
+    ap.add_argument("--edicts", action="store_true", help="Conspiracy: Imperial Edicts module")
+    ap.add_argument("--leaders", action="store_true",
+                    help="real random Leaders (default for --conspiracy) instead of neutral ones")
+    ap.add_argument("--eval-opp", default=None,
+                    help="agent spec the net is evaluated against (default: the tuned heuristic; "
+                         "'heuristic' for Conspiracy)")
+    ap.add_argument("--numpy", action="store_true",
+                    help="train with the NumPy trainer even if PyTorch is installed")
     A = ap.parse_args()
+    if A.conspiracy:
+        os.environ["AZ_CONSPIRACY"] = "1"
+        os.environ["AZ_LEADERS"] = "1"
+        if A.out == "models_az":
+            A.out = "models_cs"
+        os.environ["AZ_EVAL_OPP"] = A.eval_opp or "heuristic"
+    elif A.eval_opp:
+        os.environ["AZ_EVAL_OPP"] = A.eval_opp
+    if A.leaders:
+        os.environ["AZ_LEADERS"] = "1"
+    if A.edicts:
+        os.environ["AZ_EDICTS"] = "1"
+    from src.az.encode import state_dim
+    SD = state_dim(A.conspiracy)
     os.environ["AZ_MARGIN"], os.environ["AZ_SPEED"] = str(A.margin), str(A.speed)
     os.environ["AZ_PACE"] = str(A.pace)
     os.environ["AZ_PERSONAS"] = A.personas
 
-    import torch
-    device = "cuda" if torch.cuda.is_available() else "cpu"
+    try:
+        if A.numpy:
+            raise ImportError
+        import torch
+        device = "cuda" if torch.cuda.is_available() else "cpu"
+    except ImportError:
+        device = "numpy"
     os.makedirs(os.path.join(A.out, "shards"), exist_ok=True)
     log_path = os.path.join(A.out, "log.jsonl")
     with open(os.path.join(A.out, "config.json"), "w") as f:
@@ -264,13 +301,17 @@ def main():
         with np.load(A.init) as z:
             params = {k: z[k] for k in z.files}
         gen = 0
+        if params["W1"].shape[0] < SD:          # an Uprising net -> Conspiracy inputs
+            pad = np.zeros((SD - params["W1"].shape[0], params["W1"].shape[1]), np.float32)
+            params["W1"] = np.concatenate([params["W1"], pad])
+            print(f"widened the input layer by {len(pad)} Conspiracy features", flush=True)
         np.savez(os.path.join(A.out, "net_0.npz"), **params)
         print(f"fine-tuning from {A.init}", flush=True)
     else:
-        gen, params = 0, init_params(0)
+        gen, params = 0, init_params(0, SD)
         np.savez(os.path.join(A.out, "net_0.npz"), **params)
     n_gens = A.games // A.per_gen
-    print(f"device {device}; {n_gens} generations x {A.per_gen} games; state {STATE_DIM}, "
+    print(f"device {device}; {n_gens} generations x {A.per_gen} games; state {SD}, "
           f"params {sum(np.prod(s) for s in SHAPES.values()):,}", flush=True)
 
     with Pool(A.workers, maxtasksperchild=40) as pool:

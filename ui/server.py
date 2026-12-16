@@ -141,6 +141,43 @@ LOOK_AI = {"spec": BEST_AI["spec"] + ":critic=models_ui/critic.npz:M4:RN4:PM0.8"
 E6_AI = {"spec": "look:D2:K3:M1:ev=models_eval_leaders/evaluator.npz:tuned=config/best_ai.json:E6:EK3:EM4",
          "name": "Endgame solver (E6)", "note": "evolved heuristic + lookahead, solves the game from round 6 (slow)"}
 
+def cs_ai_spec() -> str:
+    """Opponents in a Conspiracy game: the newest self-play network trained
+    for Conspiracy (models_cs/, src/az/train.py --conspiracy) if there is one,
+    else the rule-based AI that knows the Conspiracy cards."""
+    try:
+        from src.az.agent import latest_net
+        net = latest_net(os.path.join(ROOT, "models_cs"))
+    except Exception:
+        net = None
+    return f"az:S{CS_SIMS}:net={net}" if net else "heuristic"
+
+
+CS_SIMS = int(os.environ.get("DUNE_CS_SIMS", "24"))
+
+
+def cs_opponents() -> List[Dict]:
+    """AIs that can play Conspiracy (4 players), strongest first. The Uprising
+    networks (PPO / AlphaZero / evaluators) were trained without Conspiracy and
+    can't read its cards, so they are not offered here."""
+    evolved = "config/gap/evolved_champion.json"
+    tuned = evolved if os.path.exists(os.path.join(ROOT, evolved)) else None
+    t = f":tuned={tuned}" if tuned else ""
+    out = [{"spec": f"search:K5:M8{t}", "name": "Search (8 playouts) - recommended",
+            "note": "the Conspiracy-aware heuristic plays each of its top 5 moves out to the end "
+                    "of the game 8 times; a few seconds per decision"},
+           {"spec": f"search:K5:M24{t}", "name": "Search (24 playouts) - strongest, slow",
+            "note": "same with 24 playouts; ~5-10 s per decision"},
+           {"spec": f"heuristic{t}", "name": "Heuristic",
+            "note": "instant; values Conspiracy cards, chips, Graft and the Keep"}]
+    az = cs_ai_spec()
+    if az.startswith("az:"):
+        out.append({"spec": az, "name": "Conspiracy self-play network",
+                    "note": "the network training itself in models_cs/ (still learning: weaker than "
+                            "the heuristic for now)"})
+    return out
+from src.game.conspiracy.cards import EDICTS as CS_EDICTS  # noqa: E402
+
 OPPONENTS = [
     BEST_AI,
     LOOK_AI,
@@ -271,12 +308,50 @@ def _hub_index(sub: str) -> Dict[str, str]:
 HUB_CARDS, HUB_CONTRACTS = _hub_index("cards"), _hub_index("contracts")
 
 
+# Conspiracy art: loaded straight from dunecardshub.com (the browser fetches it)
+HUB_URL = "https://dunecardshub.com/images/"
+
+
+def _slug(name: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")
+
+
+def _cs_images() -> Dict[str, str]:
+    out = {}
+    try:
+        from src.game.conspiracy.cards import (create_conspiracy_cards,
+                                               create_conspiracy_imperium_cards,
+                                               create_conspiracy_intrigues)
+        from src.game.conspiracy.leaders import CONSPIRACY_LEADER_NAMES
+    except Exception:
+        return out
+    for c in create_conspiracy_imperium_cards():
+        out[_norm(c.name)] = f"{HUB_URL}conspiracy-imperium-{_slug(c.name)}.webp"
+    for c in create_conspiracy_intrigues():
+        out[_norm(c.name)] = f"{HUB_URL}conspiracy-intrigue-{_slug(c.name)}.webp"
+    for c in create_conspiracy_cards():
+        out[_norm(c.name)] = f"{HUB_URL}conspiracy-conspiracy-{_slug(c.name)}.webp"
+    out[_norm("Conspirator")] = f"{HUB_URL}conspiracy-other-conspirator.webp"
+    for n in CONSPIRACY_LEADER_NAMES:
+        out["leader:" + n] = f"{HUB_URL}conspiracy-leader-{_slug(n)}.webp"
+    return out
+
+
+CS_IMG = _cs_images()
+
+
+def edict_img(i: int) -> str:
+    return f"{HUB_URL}conspiracy-imperial%20edict-imperial-edict-{int(i)}.webp"
+
+
 def card_img(name: str) -> Optional[str]:
     f = CARD_IMG.get(_norm(name))
     if f:
         return f"/cards/{f}"
     f = HUB_CARDS.get(_norm(name))
-    return f"/hub/cards/{quote(f)}" if f else None
+    if f:
+        return f"/hub/cards/{quote(f)}"
+    return CS_IMG.get(_norm(name))
 
 
 LEADER_DIR = os.path.join(HUB_DIR, "leaders")
@@ -284,7 +359,9 @@ LEADER_DIR = os.path.join(HUB_DIR, "leaders")
 
 def leader_img(name: str) -> Optional[str]:
     f = os.path.join(LEADER_DIR, f"{name}.webp")
-    return f"/hub/leaders/{quote(name)}.webp" if os.path.isfile(f) else None
+    if os.path.isfile(f):
+        return f"/hub/leaders/{quote(name)}.webp"
+    return CS_IMG.get("leader:" + name)
 
 
 def _leader_text() -> Dict[str, Dict[str, str]]:
@@ -306,10 +383,66 @@ def _leader_text() -> Dict[str, Dict[str, str]]:
 LEADER_TEXT = _leader_text()
 
 
-def leader_list(bloodlines: bool) -> List[Dict]:
+def leader_list(bloodlines: bool, conspiracy: bool = False) -> List[Dict]:
     from src.game.leader.leader_definitions import create_leaders
+    pool = create_leaders(include_bloodlines=bloodlines)
+    if conspiracy:
+        from src.game.conspiracy.leaders import create_conspiracy_leaders
+        pool += create_conspiracy_leaders()
     return [{"name": l.name, "img": leader_img(l.name), **LEADER_TEXT.get(l.name, {})}
-            for l in create_leaders(include_bloodlines=bloodlines)]
+            for l in pool]
+
+
+def cs_card_view(c, show: bool = True) -> Dict:
+    return {"name": c.name, "cost": c.cost, "ongoing": c.ongoing, "text": c.text,
+            "endgame": c.endgame, "img": card_img(c.name)}
+
+
+def cs_player_view(gs, p, show: bool) -> Optional[Dict]:
+    cs = getattr(gs, "cs", None)
+    if cs is None:
+        return None
+    return {"hand": [cs_card_view(c) for c in p.cs_hand] if show else None,
+            "handCount": len(p.cs_hand),
+            "played": [cs_card_view(c) for c in p.cs_played],
+            "chips": [{"kind": c["kind"], "label": CHIP_LABEL(c["kind"]), "flipped": c["flipped"]}
+                      for c in p.cs_chips],
+            "flipped": cs.flipped(p), "keep": p.cs_keep, "stoneburners": p.cs_stoneburners,
+            "missions": list(p.cs_missions), "allBene": p.cs_all_bene,
+            "torpedo": p.cs_torpedo_round == gs.round}
+
+
+def CHIP_LABEL(kind: str) -> str:
+    from src.game.conspiracy.rules import chip_label
+    return chip_label(kind)
+
+
+def cs_label(gs, a) -> str:
+    """Button text for a Conspiracy action (ActionType.CS_ACTION)."""
+    kind, _, arg = (a.choice or "").partition(":")
+    p = gs.players[a.player_id]
+    if kind == "play":
+        c = next((x for x in p.cs_hand if x.name == arg), None)
+        cost = (f"{c.cost} flipped chips" if c.ongoing else f"{c.cost} spice") if c else ""
+        return f"Play Conspiracy card: {arg} ({cost})"
+    if kind == "flip":
+        i = int(arg)
+        k = p.cs_chips[i]["kind"] if i < len(p.cs_chips) else "?"
+        return f"Flip Conspiracy chip: {CHIP_LABEL(k)}"
+    if kind == "stoneburner":
+        return "Use your Stoneburner: deal a new Imperium Row"
+    if kind == "qizara":
+        return "Qizara Tafwid: pay 1 Solari -> 1 troop"
+    if kind == "bury":
+        return f"Bury the Past: trash {arg} from your hand -> draw a card"
+    if kind == "fremkites":
+        return f"Fremkites: {arg} one troop"
+    if kind == "mission":
+        from src.game.conspiracy.cards import EDICTS
+        return f"Complete Imperial Edict mission: {EDICTS[int(arg)]['text']}"
+    if kind == "edict13":
+        return "Imperial Edict: pay 2 Solari -> your card this turn has the four Faction icons"
+    return a.choice or "Conspiracy"
 
 
 def leader_view(gs, p, show: bool) -> Optional[Dict]:
@@ -388,6 +521,9 @@ def choice_img(gs: GameState, a: GameAction) -> Optional[str]:
     m = re.match(r"(drop|nav):(\d+)$", a.choice)
     if m:
         return nav_img(int(m.group(2)))
+    m = re.match(r"(?:draft|keep):(.+)$", a.choice)          # Conspiracy draft / keep
+    if m and getattr(gs, "cs", None) is not None:
+        return card_img(m.group(1))
     m = re.match(r"secret:(\d+)$", a.choice)
     if m and getattr(gs, "bl", None) is not None:
         st = gs.bl.tech_stacks[int(m.group(1))]
@@ -548,7 +684,8 @@ def label(gs: GameState, a: GameAction) -> str:
                                 ("Infiltrate", a.use_infiltrate)) if on]
         if a.space_option:
             mods.append(a.space_option)
-        return f"{a.card_name} → {a.space_name}" + (f" [{', '.join(mods)}]" if mods else "")
+        cards = a.card_name + (f" + {a.graft_card_name} (Graft)" if a.graft_card_name else "")
+        return f"{cards} → {a.space_name}" + (f" [{', '.join(mods)}]" if mods else "")
     if t == ActionType.RESOLVE_CHOICE:
         if a.choice == "recruit:supply":
             return f"Re-recruit a commander from your supply ({gs.bl.commander_cost(a.player_id)} solari)"
@@ -611,6 +748,10 @@ def label(gs: GameState, a: GameAction) -> str:
         return bl_choice_label(gs, a)
     if t == ActionType.ACTIVATE_TECH:
         return f"Activate tech: {a.choice or a.card_name}"
+    if t == ActionType.CS_ACTION:
+        return cs_label(gs, a)
+    if t == ActionType.ACQUIRE_RESERVE and a.reserve_type == "conspirator":
+        return "Buy Conspirator (reserve, 3)"
     if t == ActionType.REVEAL_TURN:
         return "Reveal turn"
     if t == ActionType.END_REVEAL:
@@ -759,11 +900,14 @@ class Session:
     def __init__(self, seat: int, specs: List[str], seed: Optional[int],
                  bloodlines: bool, players: int = 4, pace: float = 1.0,
                  replay: Optional[Dict] = None, use_leaders: bool = True,
-                 my_leader: Optional[str] = None):
+                 my_leader: Optional[str] = None, conspiracy: bool = False,
+                 edicts: bool = False):
         if replay is not None:                     # watch a recorded self-play game
             seat, seed, bloodlines = -1, int(replay["seed"]), True
             specs = [f"replay ({replay.get('styles', ['?'] * 4)[i] if replay.get('styles') else 'self-play'})"
                      for i in range(players)]
+        if conspiracy and players != 4:
+            raise ValueError("Conspiracy games are 4 players")
         self.replay = replay
         self.seed = seed if seed is not None else random.randint(0, 999_999)
         random.seed(self.seed)
@@ -772,6 +916,9 @@ class Session:
             # your pick (or random); the AIs get random other Leaders
             from src.game.leader.leader_definitions import create_leaders
             pool = [l.name for l in create_leaders(include_bloodlines=bloodlines)]
+            if conspiracy:
+                from src.game.conspiracy.leaders import CONSPIRACY_LEADER_NAMES
+                pool += list(CONSPIRACY_LEADER_NAMES)
             rng = random.Random(self.seed)
             rng.shuffle(pool)
             mine_at = seat if seat >= 0 else None
@@ -781,10 +928,16 @@ class Session:
             lineup = pool[:players]
         if lineup:
             self.gs = setup_game(num_players=players, seed=self.seed, leaders=lineup,
-                                 use_bloodlines=bloodlines)
+                                 use_bloodlines=bloodlines, use_conspiracy=conspiracy,
+                                 cs_edicts=edicts)
         else:
             self.gs = setup_game(num_players=players, seed=self.seed,
-                                 neutral_leaders=True, use_bloodlines=bloodlines)
+                                 neutral_leaders=True, use_bloodlines=bloodlines,
+                                 use_conspiracy=conspiracy, cs_edicts=edicts)
+        if conspiracy and replay is None:          # Conspiracy: only AIs that know its cards
+            ok = [o["spec"] for o in cs_opponents()]
+            specs = [s if s in ok else ok[0] for s in specs]
+            specs += [ok[0]] * (players - len(specs))
         self.gs.ui_notes = []
         self.revealed: Dict[int, Dict] = {}       # this round's Reveal: persuasion per player
         # seat -1 = watch: every seat is an AI; the page shows it from Red's chair
@@ -1326,7 +1479,8 @@ class Session:
                     "id": p.id, "color": COLORS[p.id % 4], "colorName": COLOR_NAMES[p.id % 4],
                     "you": mine, "agent": None if mine else self.specs.get(p.id),
                     "agentName": None if mine else next(
-                        (o["name"] for o in OPPONENTS if o["spec"] == self.specs.get(p.id)),
+                        (o["name"] for o in OPPONENTS + (cs_opponents() if gs.cs else [])
+                         if o["spec"] == self.specs.get(p.id)),
                         self.specs.get(p.id)),
                     "vp": p.victory_points, "vpSources": vp_sources(p), "solari": p.solari, "spice": p.spice,
                     "water": p.water, "influence": pd["influence"],
@@ -1378,6 +1532,7 @@ class Session:
                     "leader": leader_view(gs, p, show),
                     "persuasion": gs.persuasion_pool.get(p.id, 0),
                     "research": gs.research_track.get(p.id, 0) if gs.research_track else 0,
+                    "cs": cs_player_view(gs, p, show),
                 })
             cc = gs.current_conflict
             conflict = None
@@ -1409,6 +1564,7 @@ class Session:
                                     "space": a.space_name,
                                     "buy": a.acquire_card_name or a.reserve_type,
                                     "intrigue": a.intrigue_card_name, "post": a.spy_post_name,
+                                    "graft": a.graft_card_name, "choice": a.choice,
                                     "img": choice_img(gs, a)})
             evaluation = None
             ev = evaluator()
@@ -1442,7 +1598,20 @@ class Session:
                              for post in ALL_OBSERVATION_POSTS},
                 "row": [card_info(c) for c in gs.imperium_row],
                 "reserve": {"prepare_the_way": len(gs.reserve_prepare_the_way),
-                            "spice_must_flow": len(gs.reserve_spice_must_flow)},
+                            "spice_must_flow": len(gs.reserve_spice_must_flow),
+                            **({"conspirator": len(gs.reserve_conspirator)}
+                               if getattr(gs, "reserve_conspirator", None) is not None else {})},
+                "vpGoal": getattr(gs, "vp_goal", 10),
+                "cs": None if getattr(gs, "cs", None) is None else {
+                    "deck": len(gs.cs.deck), "discard": [cs_card_view(c) for c in gs.cs.discard],
+                    "chipBank": len(gs.cs.chip_bank),
+                    "edict": None if not gs.cs.edict_current else {
+                        "id": gs.cs.edict_current, "img": edict_img(gs.cs.edict_current),
+                        "text": CS_EDICTS[gs.cs.edict_current]["text"]},
+                    "missions": [{"id": m, "img": edict_img(m), "text": CS_EDICTS[m]["text"]}
+                                 for m in gs.cs.missions],
+                    "edictsLeft": len(gs.cs.edict_deck), "useEdicts": gs.cs.use_edicts,
+                    "terraform": dict(gs.cs.terraform_solari)},
                 "bl": None if not gs.bl else {
                     "techs": [{"stack": i, "left": len(st),
                                "top": tech_info(st[0], gs, self.seat) if st else None}
@@ -1550,8 +1719,12 @@ class Handler(BaseHTTPRequestHandler):
         if path.startswith("/cards/"):
             return self._file(os.path.join(CARD_DIR, os.path.basename(path)))
         if path == "/api/options":
-            return self._json({"public": PUBLIC, "opponents": [BEST_AI], "leaders": leader_list(True),
-                               "upLeaders": [l["name"] for l in leader_list(False)]})
+            from src.game.conspiracy.leaders import CONSPIRACY_LEADER_NAMES
+            return self._json({"public": PUBLIC, "opponents": [BEST_AI],
+                               "leaders": leader_list(True, conspiracy=True),
+                               "upLeaders": [l["name"] for l in leader_list(False)],
+                               "csLeaders": list(CONSPIRACY_LEADER_NAMES),
+                               "csAI": cs_ai_spec(), "csOpponents": cs_opponents()})
         if path == "/api/replays":
             return self._json({"games": [] if PUBLIC else list_replays()})
         if path == "/api/state":
@@ -1586,13 +1759,18 @@ class Handler(BaseHTTPRequestHandler):
                     return self._json({"error": "The table is full right now - try again in a few minutes."}, 503)
             if sid is None:
                 sid = self._new_sid = uuid.uuid4().hex
+            cs_on = bool(body.get("conspiracy", False)) and replay is None
             ses = Session(seat=seat, pace=float(body.get("pace", 1.0)),
-                              # only the Best AI, even if a request names another bot
-                              specs=[BEST_AI["spec"]] * 4,
+                              # Uprising: only the Best AI, even if a request names another bot;
+                              # Conspiracy: your pick of the Conspiracy-aware AIs
+                              specs=(list(body.get("opponents") or []) if cs_on
+                                     else [BEST_AI["spec"]] * 4),
                               seed=int(seed) if seed not in (None, "") else None,
                               bloodlines=bool(body.get("bloodlines", True)), replay=replay,
                               use_leaders=bool(body.get("leaders", True)),
-                              my_leader=body.get("leader") or None)
+                              my_leader=body.get("leader") or None,
+                              conspiracy=cs_on,
+                              edicts=bool(body.get("edicts", False)))
             with SESSIONS_LOCK:
                 SESSIONS[sid], SEEN[sid] = ses, time.time()
             return self._json({"ok": True})

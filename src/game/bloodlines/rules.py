@@ -310,6 +310,8 @@ class Bloodlines:
             d = self.tech_stacks[stack_idx].pop(0)
         p.bl_tech_bought_this_turn = True
         p.spice -= self.tech_price(pid, d, discount)
+        if getattr(self.gs, "cs", None) is not None:
+            self.gs.cs.on_tech_acquired(pid)       # Ixian Ambitions
         if d.name == "Advanced Data Analysis":      # trash one of your Spies (your pick)
             posts = sorted(k for k, v in p.spies_on_board.items() if v > 0)
             if len(posts) == 1:
