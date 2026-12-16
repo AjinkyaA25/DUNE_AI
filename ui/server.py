@@ -329,8 +329,8 @@ def _cs_images() -> Dict[str, str]:
         out[_norm(c.name)] = f"{HUB_URL}conspiracy-imperium-{_slug(c.name)}.webp"
     for c in create_conspiracy_intrigues():
         out[_norm(c.name)] = f"{HUB_URL}conspiracy-intrigue-{_slug(c.name)}.webp"
-    for c in create_conspiracy_cards():
-        out[_norm(c.name)] = f"{HUB_URL}conspiracy-conspiracy-{_slug(c.name)}.webp"
+    for c in create_conspiracy_cards():                 # own keys: names clash (Treachery)
+        out["cs:" + _norm(c.name)] = f"{HUB_URL}conspiracy-conspiracy-{_slug(c.name)}.webp"
     out[_norm("Conspirator")] = f"{HUB_URL}conspiracy-other-conspirator.webp"
     for n in CONSPIRACY_LEADER_NAMES:
         out["leader:" + n] = f"{HUB_URL}conspiracy-leader-{_slug(n)}.webp"
@@ -338,6 +338,11 @@ def _cs_images() -> Dict[str, str]:
 
 
 CS_IMG = _cs_images()
+
+
+def cs_card_img(name: str) -> Optional[str]:
+    """Art of a Conspiracy card (never an Imperium / Intrigue card of the same name)."""
+    return CS_IMG.get("cs:" + _norm(name))
 
 
 def edict_img(i: int) -> str:
@@ -395,7 +400,7 @@ def leader_list(bloodlines: bool, conspiracy: bool = False) -> List[Dict]:
 
 def cs_card_view(c, show: bool = True) -> Dict:
     return {"name": c.name, "cost": c.cost, "ongoing": c.ongoing, "text": c.text,
-            "endgame": c.endgame, "img": card_img(c.name)}
+            "endgame": c.endgame, "img": cs_card_img(c.name)}
 
 
 def cs_player_view(gs, p, show: bool) -> Optional[Dict]:
@@ -523,7 +528,7 @@ def choice_img(gs: GameState, a: GameAction) -> Optional[str]:
         return nav_img(int(m.group(2)))
     m = re.match(r"(?:draft|keep):(.+)$", a.choice)          # Conspiracy draft / keep
     if m and getattr(gs, "cs", None) is not None:
-        return card_img(m.group(1))
+        return cs_card_img(m.group(1)) or card_img(m.group(1))
     m = re.match(r"secret:(\d+)$", a.choice)
     if m and getattr(gs, "bl", None) is not None:
         st = gs.bl.tech_stacks[int(m.group(1))]
