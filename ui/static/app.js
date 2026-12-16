@@ -203,18 +203,21 @@ function renderConspiracy() {
   const chips = mc ? mc.chips.map((c, i) => `<span class="cs-chip ${c.flipped ? "flipped" : ""} ${flipAct.has(i) ? "act" : ""}" ${flipAct.has(i) ? `data-act="${flipAct.get(i)}"` : ""}
       title="${c.flipped ? "Flipped: spend it on a Conspiracy card" : "Flip by: " + esc(c.label)}${flipAct.has(i) ? " (click to flip)" : ""}">${c.flipped ? "▼" : "△"}<small>${esc(c.kind.replace("start_", "★").replace("acquire", "2 buys").replace("persuasion", "2◆").replace("swords", "2⚔").replace("solari", "2💰").replace("troops", "2🛡").replace("water", "💧").replace("spice", "🟠"))}</small></span>`).join("") : "";
   const ed = S.cs.edict;
-  const missions = (S.cs.missions || []).map((m) => `<div class="cs-edict" title="Mission ${m.id}: ${esc(m.text)}"><img src="${m.img}" data-img="${m.img}" alt="Edict ${m.id}"></div>`).join("");
-  return `<div class="panel-title">Conspiracy <span class="muted">· first to ${S.vpGoal} VP</span></div><div class="cs-body">
-    <div class="slabel" title="Conspiracy cards you drafted: secret until played">Your Conspiracy cards</div>
-    <div class="cs-hand">${mc && mc.hand ? (mc.hand.map((c) => ccard(c, playAct.get(c.name))).join("") || `<span class="muted">none left</span>`) : ""}</div>
-    <div class="slabel" title="△ = face up (pay the cost to flip) · ▼ = flipped, spend on ongoing Conspiracy cards · ★ = starting chip (flip → 2 new chips)">Your chips · ${mc ? mc.flipped : 0} flipped</div>
-    <div class="cs-chips">${chips || `<span class="muted">none</span>`}</div>
-    <div class="slabel">${mc && mc.keep ? "🏰 Imperial Keep unused (send an Agent to Arrakeen)" : "🏰 Imperial Keep used"} · ${mc && mc.stoneburners ? "🔥 Stoneburner ready" : "🔥 Stoneburner used"}</div>
-    ${S.cs.useEdicts ? `<div class="slabel">Imperial Edict${ed ? "" : ": none"} · ${S.cs.edictsLeft} left</div>
-      ${ed ? `<div class="cs-edict" title="${esc(ed.text)}"><img src="${ed.img}" data-img="${ed.img}" alt="Edict ${ed.id}"><div class="muted">${esc(ed.text)}</div></div>` : ""}
-      ${missions ? `<div class="slabel">Missions</div><div class="cs-missions">${missions}</div>` : ""}` : ""}
-    <div class="slabel muted">Conspiracy deck ${S.cs.deck} · chip bank ${S.cs.chipBank}</div>
-  </div>`;
+  const mission = (m) => `<div class="cs-edict mission" title="Mission ${m.id}: ${esc(m.text)}"><img src="${m.img}" data-img="${m.img}" alt="Mission ${m.id}"><span class="cs-tag">M</span></div>`;
+  const edict = ed ? `<div class="cs-edict" title="Imperial Edict ${ed.id}: ${esc(ed.text)}"><img src="${ed.img}" data-img="${ed.img}" alt="Edict ${ed.id}"><span class="cs-tag">E</span></div>` : "";
+  const hand = mc && mc.hand ? mc.hand.map((c) => ccard(c, playAct.get(c.name))).join("") : "";
+  const missions = (S.cs.missions || []).map(mission).join("");
+  return `<div class="cs-head"><span class="panel-title">Conspiracy</span>
+      <span class="muted">first to ${S.vpGoal} VP</span>
+      <span class="cs-flag ${mc && mc.keep ? "" : "used"}" title="Imperial Keep: ${mc && mc.keep ? "unused - send an Agent to Arrakeen" : "used"}">🏰</span>
+      <span class="cs-flag ${mc && mc.stoneburners ? "" : "used"}" title="Stoneburner: ${mc && mc.stoneburners ? "ready" : "used"}">🔥</span>
+      <span class="muted cs-count" title="Conspiracy deck · chip bank">deck ${S.cs.deck} · chips ${S.cs.chipBank}</span></div>
+    <div class="cs-row">
+      <div class="cs-hand" title="Your Conspiracy cards (secret until played). Hover to zoom; a lit card can be played - click it">${hand || `<span class="muted">no Conspiracy cards</span>`}</div>
+      ${S.cs.useEdicts ? `<div class="cs-edicts" title="${ed ? "Current Imperial Edict" : "No Edict yet"}${missions ? " + open Missions" : ""} (hover to zoom)">${edict}${missions}${!ed && !missions ? `<span class="muted">Edicts ${S.cs.edictsLeft}</span>` : ""}</div>` : ""}
+    </div>
+    <div class="cs-chips" title="Your chips: △ face up (pay to flip) · ▼ flipped (spend on ongoing Conspiracy cards) · ★ starting chip (flip → 2 new chips)"><span class="cs-clabel">${mc ? mc.flipped : 0}▼</span>${chips || `<span class="muted">no chips</span>`}</div>
+    ${ed || missions ? `<div class="cs-text">${ed ? `<b>Edict:</b> ${esc(ed.text)}` : ""}${(S.cs.missions || []).map((m) => `<div><b>Mission:</b> ${esc(m.text)}</div>`).join("")}</div>` : ""}`;
 }
 function renderCsPanel() {
   const el = $("cspanel");
