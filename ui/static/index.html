@@ -44,6 +44,7 @@
         <div class="chips" id="reserve"></div>
       </div>
     </div>
+    <div class="panel cspanel" id="cspanel" hidden></div>
     <div class="panel contracts" id="contracts" hidden></div>
   </section>
 
@@ -67,7 +68,7 @@
 <dialog id="newDlg">
   <form method="dialog" id="newForm">
     <h2>New game</h2>
-    <p class="muted">4 players. The AI was trained and benchmarked with Bloodlines on.</p>
+    <p class="muted">4 players: Uprising + Bloodlines + Conspiracy (raids not included).</p>
     <label>Your seat
       <select id="seat">
         <option value="0">Red: first player in round 1</option>
@@ -92,6 +93,8 @@
     <div id="oppRows"></div>
     <label>Seed <input id="seed" placeholder="random" inputmode="numeric"></label>
     <label class="inline"><input type="checkbox" id="bloodlines" checked> Bloodlines</label>
+    <label class="inline"><input type="checkbox" id="conspiracy" checked> Conspiracy <span class="muted">(Conspiracy cards + chips, Graft, Imperial Keep, Stoneburners; goal 10 VP from 0 with 4 players)</span></label>
+    <label class="inline" id="edictsRow"><input type="checkbox" id="edicts" checked> Imperial Edicts module</label>
     <div class="dlg-actions">
       <button value="cancel" class="btn ghost">Cancel</button>
       <button value="ok" class="btn" id="startBtn">Start</button>

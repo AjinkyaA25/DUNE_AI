@@ -482,6 +482,8 @@ def _fx_duncan_fray(gs, p) -> None:
     space = getattr(gs, "_current_agent_space", None)
     if space and gs.agent_on_space.get(space) == p.id:
         gs.agent_on_space[space] = None          # the Agent leaves its space
+    gs._duncan_fray_space = dict(getattr(gs, "_duncan_fray_space", {}))
+    gs._duncan_fray_space[p.id] = space          # not recallable on the turn it went in
     gs.duncan_in_conflict = dict(getattr(gs, "duncan_in_conflict", {}))
     gs.duncan_in_conflict[p.id] = 3 if p.has_swordmaster else 2
     gs.update_combat_strength(p.id)
@@ -782,8 +784,13 @@ LEADER_NAMES = [ld.name for ld in create_leaders()]
 ALL_LEADERS = LEADER_NAMES
 
 
+def _all_leaders() -> List[Leader]:
+    from src.game.conspiracy.leaders import create_conspiracy_leaders
+    return create_leaders() + create_conspiracy_leaders()
+
+
 def get_leader(name: str) -> Leader:
-    fresh = {ld.name: ld for ld in create_leaders()}
+    fresh = {ld.name: ld for ld in _all_leaders()}
     if name not in fresh:
         raise KeyError(f"Unknown leader '{name}'. Options: {sorted(fresh)}")
     return fresh[name]
@@ -797,6 +804,9 @@ def create_neutral_leader() -> Leader:
 def available_leaders(gs) -> List[Leader]:
     """Kota needs the Bloodlines tech market, Shaddam the CHOAM contracts."""
     pool = create_leaders(include_bloodlines=getattr(gs, "bl", None) is not None)
+    if getattr(gs, "cs", None) is not None:
+        from src.game.conspiracy.leaders import create_conspiracy_leaders
+        pool += create_conspiracy_leaders()
     if not gs.use_choam:
         pool = [ld for ld in pool if ld.name != "Shaddam Corrino IV"]
     return pool
@@ -814,7 +824,7 @@ def assign_leaders(gs, leaders: Optional[List[str]] = None, neutral: bool = Fals
         gs.rng.shuffle(pool)
         chosen = pool[: gs.num_players]
     else:
-        by_name = {ld.name: ld for ld in create_leaders()}
+        by_name = {ld.name: ld for ld in _all_leaders()}
         chosen = [by_name[n] for n in leaders]
     for player, leader in zip(gs.players, chosen):
         player.leader = leader

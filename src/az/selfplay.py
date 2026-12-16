@@ -40,6 +40,18 @@ from src.az.net import AZNet
 MAX_STEPS = 4000
 
 
+def game_setup() -> dict:
+    """setup_game options for self-play / evaluation, from the environment
+    (set by src/az/train.py): AZ_CONSPIRACY=1 plays Dune: Imperium -
+    Conspiracy (+ AZ_EDICTS=1 for Imperial Edicts); AZ_LEADERS=1 deals real
+    random Leaders instead of neutral ones."""
+    out = {"neutral_leaders": os.environ.get("AZ_LEADERS", "0") != "1"}
+    if os.environ.get("AZ_CONSPIRACY", "0") == "1":
+        out["use_conspiracy"] = True
+        out["cs_edicts"] = os.environ.get("AZ_EDICTS", "0") == "1"
+    return out
+
+
 def _rel(z: np.ndarray, pid: int) -> np.ndarray:
     n = len(z)
     return np.array([z[(pid + k) % n] for k in range(n)], np.float32)
@@ -50,7 +62,7 @@ def play_game(net: AZNet, seed: int, sims: int, p_full: float, p_value: float,
               credit_frac: float = 0.15, persona: float = 0.0, coach: float = 0.0):
     from src.data.card_definitions import setup_game
     from src.az import personas as P
-    gs = setup_game(num_players=4, seed=seed, neutral_leaders=True, use_bloodlines=True)
+    gs = setup_game(num_players=4, seed=seed, use_bloodlines=True, **game_setup())
     seat_style = P.assign(rng) if persona else None
     moves: list = []                  # index of each move among get_valid_actions (replays)
 
@@ -210,8 +222,8 @@ def worker(args):
         pol, val, z, st = r
         game_recs.append({"seed": st["seed"], "moves": st.pop("moves"), "rounds": st["rounds"],
                           "vp": st["vp"], "winner": st.get("winner"), "styles": st.get("styles"),
-                          "net": net_path, "setup": {"players": 4, "neutral_leaders": True,
-                                                     "use_bloodlines": True}})
+                          "net": net_path, "setup": {"players": 4, "use_bloodlines": True,
+                                                     **game_setup()}})
         stats.append(st)
         fast_w = st.get("winner") if st["rounds"] <= 8 else None
         for pid, obs, dense, idx, pi in pol:

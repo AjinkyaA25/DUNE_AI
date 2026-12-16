@@ -55,7 +55,7 @@ function render() {
   const act = S.active != null ? player(S.active) : null;
   $("status").innerHTML = S.gameOver
     ? `Game over · winner: <b>${esc(pname(player(S.winner)))}</b>`
-    : `Round <b>${S.round}</b>/10 · ${esc(S.phase.replace(/_/g, " "))} · ` +
+    : `Round <b>${S.round}</b>/10 · ${S.cs ? `Conspiracy · first to <b>${S.vpGoal}</b> VP · ` : ""}${esc(S.phase.replace(/_/g, " "))} · ` +
       (S.spectate ? (S.paused ? "Watching · <b>paused</b> · " : "Watching AI vs AI · ") : "") +
       (S.thinking != null ? `${esc(pname(player(S.thinking)))} is thinking…`
         : S.active === S.seat ? "<b>Your move</b>" : `${esc(pname(act))} to move`) +
@@ -68,6 +68,7 @@ function render() {
   renderPile();
   renderHand(me);
   renderRow(me);
+  renderCsPanel();
   renderEval();
   renderTurn();
   renderLog();
@@ -188,6 +189,40 @@ function renderContracts() {
 }
 
 // Bloodlines techs and Sardaukar skills, drawn right of the board (images only)
+function renderConspiracy() {
+  if (!S.cs) return "";
+  const me = player(S.seat);
+  const mc = me && me.cs;
+  const csActs = S.actions.filter((a) => a.type === "cs_action");
+  const playAct = new Map(csActs.filter((a) => (a.choice || "").startsWith("play:")).map((a) => [a.choice.slice(5), a.i]));
+  const flipAct = new Map(csActs.filter((a) => (a.choice || "").startsWith("flip:")).map((a) => [+a.choice.slice(5), a.i]));
+  const ccard = (c, act) => `<div class="cs-card ${act != null ? "act" : ""}" ${act != null ? `data-act="${act}"` : ""}
+      title="${esc(c.name)} · ${c.ongoing ? c.cost + " flipped chips (stays in play)" : c.cost + " spice (one-time)"}${c.endgame ? " · may be played at Endgame" : ""}: ${esc(c.text)}${act != null ? " (click to play)" : ""}">
+      ${c.img ? `<img src="${c.img}" data-img="${c.img}" alt="${esc(c.name)}" onerror="this.replaceWith(Object.assign(document.createElement('span'),{className:'sname',textContent:this.alt}))">` : `<span class="sname">${esc(c.name)}</span>`}
+      <span class="cs-cost ${c.ongoing ? "chips" : "spice"}">${c.cost}${c.ongoing ? "▼" : "🟠"}</span>${act != null ? `<span class="play">Play ▶</span>` : ""}</div>`;
+  const chips = mc ? mc.chips.map((c, i) => `<span class="cs-chip ${c.flipped ? "flipped" : ""} ${flipAct.has(i) ? "act" : ""}" ${flipAct.has(i) ? `data-act="${flipAct.get(i)}"` : ""}
+      title="${c.flipped ? "Flipped: spend it on a Conspiracy card" : "Flip by: " + esc(c.label)}${flipAct.has(i) ? " (click to flip)" : ""}">${c.flipped ? "▼" : "△"}<small>${esc(c.kind.replace("start_", "★").replace("acquire", "2 buys").replace("persuasion", "2◆").replace("swords", "2⚔").replace("solari", "2💰").replace("troops", "2🛡").replace("water", "💧").replace("spice", "🟠"))}</small></span>`).join("") : "";
+  const ed = S.cs.edict;
+  const missions = (S.cs.missions || []).map((m) => `<div class="cs-edict" title="Mission ${m.id}: ${esc(m.text)}"><img src="${m.img}" data-img="${m.img}" alt="Edict ${m.id}"></div>`).join("");
+  return `<div class="panel-title">Conspiracy <span class="muted">· first to ${S.vpGoal} VP</span></div><div class="cs-body">
+    <div class="slabel" title="Conspiracy cards you drafted: secret until played">Your Conspiracy cards</div>
+    <div class="cs-hand">${mc && mc.hand ? (mc.hand.map((c) => ccard(c, playAct.get(c.name))).join("") || `<span class="muted">none left</span>`) : ""}</div>
+    <div class="slabel" title="△ = face up (pay the cost to flip) · ▼ = flipped, spend on ongoing Conspiracy cards · ★ = starting chip (flip → 2 new chips)">Your chips · ${mc ? mc.flipped : 0} flipped</div>
+    <div class="cs-chips">${chips || `<span class="muted">none</span>`}</div>
+    <div class="slabel">${mc && mc.keep ? "🏰 Imperial Keep unused (send an Agent to Arrakeen)" : "🏰 Imperial Keep used"} · ${mc && mc.stoneburners ? "🔥 Stoneburner ready" : "🔥 Stoneburner used"}</div>
+    ${S.cs.useEdicts ? `<div class="slabel">Imperial Edict${ed ? "" : ": none"} · ${S.cs.edictsLeft} left</div>
+      ${ed ? `<div class="cs-edict" title="${esc(ed.text)}"><img src="${ed.img}" data-img="${ed.img}" alt="Edict ${ed.id}"><div class="muted">${esc(ed.text)}</div></div>` : ""}
+      ${missions ? `<div class="slabel">Missions</div><div class="cs-missions">${missions}</div>` : ""}` : ""}
+    <div class="slabel muted">Conspiracy deck ${S.cs.deck} · chip bank ${S.cs.chipBank}</div>
+  </div>`;
+}
+function renderCsPanel() {
+  const el = $("cspanel");
+  if (!el) return;
+  el.hidden = !S.cs;
+  el.innerHTML = S.cs ? renderConspiracy() : "";
+}
+
 function renderSide() {
   const bl = S.bl;
   if (!bl) return "";
@@ -213,9 +248,11 @@ function renderSide() {
       ${c.img ? `<img src="${c.img}" data-img="${c.img}" alt="${esc(c.name)}">` : `<span class="sname">${esc(c.name)}</span>`}</div>`).join("") || `<span class="muted">none face-up</span>`}</div></div>`;
 }
 
+// an Agent move that plays this card (alone, or as either card of a Graft pair)
+function usesCard(a, name) { return a.type === "agent_turn" && (a.card === name || a.graft === name); }
 function legalSpaces() {
   if (!selectedCard) return new Set();
-  return new Set(S.actions.filter((a) => a.type === "agent_turn" && a.card === selectedCard).map((a) => a.space));
+  return new Set(S.actions.filter((a) => usesCard(a, selectedCard)).map((a) => a.space));
 }
 
 // Board picture (ui/static/board.png, built by ui/make_board_image.py): pixel
@@ -335,7 +372,13 @@ function renderPlayers() {
       (t.text ? `: ${t.text}` : "") + (t.used ? " (flipped: used this round)" : ""))).join("");
     const cons = (p.contractList || []).map((c) => `<span class="mt-con ${c.done ? "done" : ""}">${thumb(c.img, c.name, "", c.done ? " (completed)" : " (active)")}${c.done ? "<i>✓</i>" : ""}</span>`).join("");
     const skills = (p.skillImgs || []).map(([k, img]) => thumb(img, k, "mt-skill")).join("");
-    const owned = techs || cons || skills ? `<div class="mat-owned">${techs}${cons}${skills}</div>` : "";
+    const pc = p.cs;
+    const csPlayed = pc ? pc.played.map((c) => thumb(c.img, c.name, "mt-cs", `: ${c.text}`)).join("") : "";
+    const owned = techs || cons || skills || csPlayed ? `<div class="mat-owned">${techs}${cons}${skills}${csPlayed}</div>` : "";
+    const csLine = pc ? `<span title="Conspiracy cards: secret in hand · in play">🗝<b>${pc.handCount}</b>/${pc.played.length}</span>
+          <span title="Conspiracy chips: flipped / total">▼<b>${pc.flipped}</b>/${pc.chips.length}</span>
+          ${pc.keep ? `<span title="Imperial Keep not used yet">🏰</span>` : ""}${pc.stoneburners ? `<span title="Stoneburner ready">🔥</span>` : ""}
+          ${pc.torpedo ? `<span title="Sand Torpedo in the Conflict">💣</span>` : ""}${pc.allBene ? `<span title="Saint Alia: all cards are Bene Gesserit">👁</span>` : ""}` : "";
     // battle icons held, right on the mat (a matching pair = 1 VP; Wild pairs with any at the end)
     const bicons = (p.battleIcons || []).length
       ? `<div class="mat-icons" title="Battle icons held: a matching pair scores 1 VP; a Wild pairs with any icon at the end">${iconChips(p.battleIcons)}</div>`
@@ -361,6 +404,7 @@ function renderPlayers() {
           <button class="pile-btn" data-pile="discard" data-pid="${p.id}" title="discard pile">🗑<b>${p.discard.length}</b></button>
           <span title="Intrigue cards">📜<b>${p.intrigueCount}</b></span>
           ${S.bl ? `<span title="Sardaukar commanders: garrison / supply / in the Conflict">🎖<b>${p.cmdGarrison}</b>/${p.cmdSupply}${p.cmdInConflict ? `/${p.cmdInConflict}⚔` : ""}</span>` : ""}
+          ${csLine}
         </div>
         ${bicons}${owned}
       </div>
@@ -399,7 +443,7 @@ function iconChips(list) {
 
 function renderHand(me) {
   const myTurn = S.active === S.seat && !S.thinking;
-  const agentCards = new Set(S.actions.filter((a) => a.type === "agent_turn").map((a) => a.card));
+  const agentCards = new Set(S.actions.filter((a) => a.type === "agent_turn").flatMap((a) => a.graft ? [a.card, a.graft] : [a.card]));
   $("hand").innerHTML = (me.hand || []).map((c) => {
     const cls = (agentCards.has(c.name) ? "playable " : "") + (selectedCard === c.name ? "selected" : "");
     return cardEl(c, cls, `data-card="${esc(c.name)}"`);
@@ -426,7 +470,8 @@ function renderRow(me) {
   $("row").innerHTML = S.row.map((c) => cardEl(c, "rowcard " + (buy.has(c.name) ? "buyable" : ""),
     buy.has(c.name) ? `data-act="${buy.get(c.name)}"` : "")).join("");
   const res = new Map(S.actions.filter((a) => a.type === "acquire_reserve").map((a) => [a.buy, a.i]));
-  $("reserve").innerHTML = [["prepare_the_way", "Prepare the Way"], ["spice_must_flow", "The Spice Must Flow"]].map(([k, n]) =>
+  $("reserve").innerHTML = [["prepare_the_way", "Prepare the Way"], ["spice_must_flow", "The Spice Must Flow"],
+    ...(S.reserve.conspirator != null ? [["conspirator", "Conspirator"]] : [])].map(([k, n]) =>
     res.has(k) ? `<span class="chip act" data-act="${res.get(k)}">Buy ${n} (${S.reserve[k]} left)</span>`
       : `<span class="chip">${n} · ${S.reserve[k]} left</span>`).join("");
   $("persuasion").textContent = me.persuasion ? `· you have ${me.persuasion} persuasion` : "";
@@ -434,7 +479,7 @@ function renderRow(me) {
 
 const GROUPS = [
   ["agent_turn", "Agent turns"], ["reveal_turn", "Reveal"], ["acquire_card", "Buy"], ["acquire_reserve", "Buy (reserve)"],
-  ["end_reveal", "End turn"], ["play_intrigue", "Intrigue"], ["combat_pass", "Combat"],
+  ["end_reveal", "End turn"], ["play_intrigue", "Intrigue"], ["cs_action", "Conspiracy"], ["combat_pass", "Combat"],
 ];
 function renderTurn() {
   let h = "";
@@ -470,7 +515,7 @@ function renderTurn() {
   if (S.actions.some((a) => a.type === "resolve_spy" && POST_XY[a.post]))
     h += `<div class="muted spy-hint">Click a glowing circle on the board to place your Spy, or pick below.</div>`;
   if (choiceSpace) {
-    const vs = S.actions.filter((a) => a.type === "agent_turn" && a.card === selectedCard && a.space === choiceSpace);
+    const vs = S.actions.filter((a) => usesCard(a, selectedCard) && a.space === choiceSpace);
     h += `<div class="group"><h5>${esc(selectedCard)} → ${esc(choiceSpace)}: choose</h5>` +
       vs.map((a) => `<button class="opt" data-act="${a.i}">${esc(a.label)}${moveBadge(a)}</button>`).join("") +
       `<button class="opt" data-cancel="1">← back</button></div>`;
@@ -482,10 +527,11 @@ function renderTurn() {
     as.forEach((a) => seen.add(a.i));
     if (!as.length) continue;
     if (type === "agent_turn") {
-      const cards = [...new Set(as.map((a) => a.card))];
+      const key = (a) => a.graft ? `${a.card} + ${a.graft} (Graft)` : a.card;
+      const cards = [...new Set(as.map(key))];
       h += `<div class="group"><h5>${title}: pick a card in your hand, or:</h5>` + cards.map((c) =>
-        `<details><summary>${esc(c)} (${as.filter((a) => a.card === c).length} options)${bestOf(as.filter((a) => a.card === c))}</summary>` +
-        as.filter((a) => a.card === c).map((a) => `<button class="opt" data-act="${a.i}">${esc(a.label)}${moveBadge(a)}</button>`).join("") +
+        `<details><summary>${esc(c)} (${as.filter((a) => key(a) === c).length} options)${bestOf(as.filter((a) => key(a) === c))}</summary>` +
+        as.filter((a) => key(a) === c).map((a) => `<button class="opt" data-act="${a.i}">${esc(a.label)}${moveBadge(a)}</button>`).join("") +
         `</details>`).join("") + `</div>`;
     } else {
       h += `<div class="group"><h5>${title}</h5>` + as.map((a) => `<button class="opt" data-act="${a.i}">${esc(a.label)}${moveBadge(a)}</button>`).join("") + `</div>`;
@@ -583,13 +629,13 @@ document.addEventListener("click", (ev) => {
     return render();
   }
   if (t.dataset.card !== undefined) {
-    if (!S.actions.some((a) => a.type === "agent_turn" && a.card === t.dataset.card)) return;
+    if (!S.actions.some((a) => usesCard(a, t.dataset.card))) return;
     selectedCard = selectedCard === t.dataset.card ? null : t.dataset.card;
     choiceSpace = null;
     return render();
   }
   if (t.dataset.space !== undefined && t.classList.contains("legal")) {
-    const vs = S.actions.filter((a) => a.type === "agent_turn" && a.card === selectedCard && a.space === t.dataset.space);
+    const vs = S.actions.filter((a) => usesCard(a, selectedCard) && a.space === t.dataset.space);
     if (vs.length === 1) return act(vs[0].i);
     choiceSpace = t.dataset.space;
     return render();
@@ -646,6 +692,13 @@ function renderPlayerDetail(p) {
   if (S.bl) h.push(sec(`Sardaukar: ${p.cmdGarrison} in garrison · ${p.cmdSupply} in supply${p.cmdInConflict ? ` · ${p.cmdInConflict} in the Conflict` : ""}`,
     (p.skillImgs || []).length ? p.skillImgs.map(([k, img]) => img ? `<img class="pd-skill" src="${img}" data-img="${img}" title="${esc(k)}">` : `<span class="chip">${esc(k)}</span>`).join("")
       : `<span class="muted">no skills</span>`));
+  if (p.cs) {
+    const cc = (list) => list.map((c) => c.img ? `<img class="pd-cs" src="${c.img}" data-img="${c.img}" title="${esc(c.name)}: ${esc(c.text)}">` : `<span class="chip" title="${esc(c.text)}">${esc(c.name)}</span>`).join("");
+    h.push(sec(`Conspiracy cards in play (${p.cs.played.length})`, p.cs.played.length ? cc(p.cs.played) : `<span class="muted">none</span>`));
+    h.push(sec(`Conspiracy cards in hand (${p.cs.handCount})`, p.cs.hand ? (cc(p.cs.hand) || `<span class="muted">none</span>`) : hidden));
+    h.push(sec(`Conspiracy chips (${p.cs.flipped} flipped of ${p.cs.chips.length})`, p.cs.chips.map((c) =>
+      `<span class="chip" title="${esc(c.label)}">${c.flipped ? "▼" : "△"} ${esc(c.label)}</span>`).join("") || `<span class="muted">none</span>`));
+  }
   h.push(sec(`In play this round (${p.inPlay.length})`, cards(p.inPlay)));
   const L = p.leader;
   if (L) h.push(sec(`Leader: ${esc(L.name)}`, `${L.img ? `<img class="pd-leader" src="${L.img}" data-img="${L.img}" alt="${esc(L.name)}">` : ""}
@@ -717,12 +770,13 @@ async function loadReplays() {
 function oppRows() {
   const seat = +$("seat").value;
   const colors = ["Red", "Green", "Yellow", "Blue"];
-  const sel = options.opponents.map((o, i) => `<option value="${esc(o.spec)}" ${i === 0 ? "selected" : ""}>${esc(o.name)}: ${esc(o.note)}</option>`).join("");
+  const list = $("conspiracy").checked && seat !== -2 ? (options.csOpponents || options.opponents) : options.opponents;
+  const sel = list.map((o, i) => `<option value="${esc(o.spec)}" ${i === 0 ? "selected" : ""}>${esc(o.name)}: ${esc(o.note)}</option>`).join("");
   $("paceRow").hidden = seat >= 0;
   $("replayRow").hidden = seat !== -2;
   if (seat === -2) { loadReplays(); $("oppRows").innerHTML = ""; return; }
-  if (options.opponents.length === 1) {       // one bot on offer: no choice to make
-    $("oppRows").innerHTML = `<p class="muted">Opponents: ${esc(options.opponents[0].name)}</p>`;
+  if (list.length === 1) {       // one bot on offer: no choice to make
+    $("oppRows").innerHTML = `<p class="muted">Opponents: ${esc(list[0].name)}</p>`;
     return;
   }
   $("oppRows").innerHTML = [0, 1, 2, 3].filter((i) => i !== seat).map((i) =>
@@ -730,9 +784,12 @@ function oppRows() {
 }
 function leaderRows() {
   const on = $("useLeaders").checked, seat = +$("seat").value;
-  const bl = $("bloodlines").checked;
+  const bl = $("bloodlines").checked, cs = $("conspiracy").checked;
   $("leaderRow").hidden = !on || seat < 0;
-  const list = (options.leaders || []).filter((l) => bl || (options.upLeaders || []).includes(l.name));
+  $("edictsRow").hidden = !cs;
+  const csL = options.csLeaders || [];
+  const list = (options.leaders || []).filter((l) => csL.includes(l.name) ? cs
+    : bl || (options.upLeaders || []).includes(l.name));
   const cur = $("leaderPick").value;
   $("leaderPick").innerHTML = `<option value="">Random</option>` + list.map((l) =>
     `<option value="${esc(l.name)}" ${l.name === cur ? "selected" : ""}>${esc(l.name)}${l.complexity ? " " + "◆".repeat(l.complexity) : ""}</option>`).join("");
@@ -750,6 +807,7 @@ function leaderRows() {
 }
 $("useLeaders").addEventListener("change", leaderRows);
 $("bloodlines").addEventListener("change", leaderRows);
+$("conspiracy").addEventListener("change", () => { oppRows(); leaderRows(); });
 $("leaderPick").addEventListener("change", leaderRows);
 $("leaderGrid").addEventListener("click", (ev) => {
   const t = ev.target.closest(".leader-tile");
@@ -772,7 +830,8 @@ $("newForm").addEventListener("submit", async (ev) => {
     replay = { file, line: +line };
   }
   await post("/api/new", { seat: seatV === -2 ? -1 : seatV, opponents, seed: $("seed").value.trim() || null, bloodlines: $("bloodlines").checked, pace: +$("pace").value || 0, replay,
-    leaders: $("useLeaders").checked, leader: $("leaderPick").value || null });
+    leaders: $("useLeaders").checked, leader: $("leaderPick").value || null,
+    conspiracy: $("conspiracy").checked, edicts: $("conspiracy").checked && $("edicts").checked });
   poll(true);
 });
 

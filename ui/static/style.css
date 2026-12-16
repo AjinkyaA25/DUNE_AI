@@ -605,3 +605,28 @@ dialog select, dialog input:not([type=checkbox]) { background: var(--panel-2); b
 .vps.neg b { color: #e07a6a; }
 .vps .muted { font-size: 11px; }
 .mat-hd .vp { cursor: help; }
+
+/* Conspiracy */
+.cspanel .cs-body { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: flex-start; }
+.cspanel .slabel { font-size: 11px; width: 100%; margin-top: 4px; }
+.cs-hand, .cs-chips, .cs-missions { display: flex; flex-wrap: wrap; gap: 6px; }
+.cs-card { position: relative; width: 92px; min-height: 60px; background: #0007; border-radius: 6px; border: 1px solid var(--line); }
+.cs-card img { width: 100%; display: block; border-radius: 6px; cursor: zoom-in; }
+.cs-card .sname { font-size: 11px; padding: 6px; min-height: 60px; }
+.cs-card.act { cursor: pointer; outline: 2px solid var(--accent); }
+.cs-card .play { position: absolute; bottom: 2px; left: 2px; right: 2px; text-align: center; font-size: 11px;
+  background: var(--accent); color: #000; border-radius: 3px; font-weight: 700; }
+.cs-cost { position: absolute; top: -6px; right: -6px; min-width: 20px; height: 20px; border-radius: 10px; font-size: 11px;
+  font-weight: 800; display: grid; place-items: center; padding: 0 4px; border: 1px solid #fff4; }
+.cs-cost.chips { background: #3b2d52; color: #e6d8ff; }
+.cs-cost.spice { background: #e07b22; color: #fff; }
+.cs-chip { display: inline-flex; flex-direction: column; align-items: center; justify-content: center; width: 40px; height: 40px;
+  border-radius: 50%; background: #5a4a33; border: 2px solid #c9a86a; font-size: 14px; line-height: 1; }
+.cs-chip small { font-size: 9px; margin-top: 2px; }
+.cs-chip.flipped { background: #2c2240; border-color: #8a6fb5; color: #d8c8ff; }
+.cs-chip.act { cursor: pointer; box-shadow: 0 0 0 3px var(--accent); }
+.cs-edict { width: 92px; }
+.cs-edict img { width: 100%; border-radius: 6px; cursor: zoom-in; }
+.cs-edict .muted { font-size: 11px; }
+.mat-owned .mt-cs { height: 26px; border-radius: 3px; }
+.pd-cs { height: 120px; border-radius: 6px; margin: 2px; cursor: zoom-in; }

@@ -38,6 +38,9 @@ _RES_VALUE = {
     "influence_emperor": 2.2, "influence_spacing_guild": 2.2,
     "influence_bene_gesserit": 2.2, "influence_fremen": 2.2,
     "sandworm": 3.0, "sandworm_maker_space": 3.0, "contract": 1.5,
+    # Conspiracy (src/ai/conspiracy_heuristic.py)
+    "cs_conspiracy": 1.1, "cs_chip": 1.0, "cs_elixir": 1.1, "cs_opponents_lose_troop": 0.5,
+    "cs_raid": 0.0, "cs_fedaykin": 1.0, "cs_minor_troops": 0.6,
 }
 # Tunable knobs (fitted to human games by video_scrape/tune_heuristic.py).
 # Defaults reproduce the hand-set heuristic exactly; a HeuristicAgent with a
@@ -1739,6 +1742,9 @@ def _choice_option_value(gs: GameState, pid: int, eff: dict) -> float:
         v += 0.8
     if eff.get("_city_spy"):
         v += 1.2
+    if getattr(gs, "cs", None) is not None and any(k.startswith("cs_") for k in eff):
+        from src.ai.conspiracy_heuristic import cs_effect_value
+        v += cs_effect_value(gs, pid, eff)
     return v
 
 
@@ -2222,10 +2228,20 @@ def _card_agent_play_value(gs: GameState, pid: int, a) -> float:
         v = sum(_card_effect_value(gs, pid, e) for e in card.agent_effects or [])
         if card.name == "Signet Ring":
             v += _signet_value(gs, pid, a.space_name)
+        graft = None
+        if getattr(a, "graft_card_name", None):     # Conspiracy Graft: both Agent boxes
+            graft = next((c for c in p.hand if c.name == a.graft_card_name and c is not card), None)
+            if graft is not None:
+                v += sum(_card_effect_value(gs, pid, e) for e in graft.agent_effects or [])
+                if graft.name == "Signet Ring":
+                    v += _signet_value(gs, pid, a.space_name)
+                v += 0.4 * len([x for x in (card, graft) if getattr(x, "cs_ongoing", None)])
     finally:
         _PLAY_CTX = None
         _PLAY_KEY = None
     lost = _card_reveal_worth(gs, pid, card)
+    if graft is not None:
+        lost += _card_reveal_worth(gs, pid, graft)
     cheapest = min(_card_reveal_worth(gs, pid, c) for c in p.hand)
     return v - (lost - cheapest)
 
@@ -3013,6 +3029,9 @@ class HeuristicAgent(Agent):
         elif at == ActionType.ACTIVATE_TECH:
             from src.ai.bloodlines_heuristic import score_activation
             s = score_activation(gs, pid, a.choice) if self.bloodlines else -1.0
+        elif at == ActionType.CS_ACTION:
+            from src.ai.conspiracy_heuristic import score_cs_action
+            s = score_cs_action(gs, pid, a.choice or "")
         elif at == ActionType.NO_OP:
             s = -5.0
         return s

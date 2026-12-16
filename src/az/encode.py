@@ -21,9 +21,19 @@ MAX_IDX = 8                                   # hashed features per move
 STATE_DIM = FEATURE_DIM + 2 * HAND_DIM
 DENSE_DIM = ACTION_FEATURE_DIM
 
+
+def state_dim(conspiracy: bool = False) -> int:
+    """Input width: Conspiracy games append src/az/cs_encode.cs_block."""
+    if not conspiracy:
+        return STATE_DIM
+    from src.az.cs_encode import cs_dim
+    return STATE_DIM + cs_dim()
+
+
 _FIELDS = ("card_name", "space_name", "spy_post_name", "uplift_space_name",
            "intrigue_card_name", "acquire_card_name", "reserve_type",
-           "space_option", "trash_card_name", "influence_faction", "choice")
+           "space_option", "trash_card_name", "influence_faction", "choice",
+           "graft_card_name")
 
 
 def _h(s: str, d: int) -> int:
@@ -38,6 +48,9 @@ def encode_obs(gs, pid: int) -> np.ndarray:
     intr = np.zeros(HAND_DIM, np.float32)
     for c in p.intrigue_cards:
         intr[_h(c.name, HAND_DIM)] += 0.5
+    if getattr(gs, "cs", None) is not None:          # Conspiracy
+        from src.az.cs_encode import cs_block
+        return np.concatenate([encode_state(gs, pid), hand, intr, cs_block(gs, pid)])
     return np.concatenate([encode_state(gs, pid), hand, intr])
 
 

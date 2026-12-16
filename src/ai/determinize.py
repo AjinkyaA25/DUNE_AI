@@ -98,4 +98,29 @@ def determinize(gs, pid: int, rng: np.random.Generator):
                 k += n
         gs2.rng.shuffle(bl.skill_deck)
 
+    cs = getattr(gs2, "cs", None)
+    if cs is not None:
+        # Conspiracy: the other players' secret Conspiracy cards and the deck
+        # are one hidden pool (cards returned to the bottom are not tracked);
+        # the chip bank and the Edict deck have hidden order.
+        opps = [p for p in gs2.players if p.id != pid]
+        pool = list(cs.deck) + [c for p in opps for c in p.cs_hand]
+        if pool:
+            idx = gs2.rng.permutation(len(pool))
+            pool = [pool[i] for i in idx]
+        cur = 0
+        for p in opps:
+            k = len(p.cs_hand)
+            p.cs_hand = pool[cur:cur + k]
+            cur += k
+        cs.deck = pool[cur:]
+        gs2.rng.shuffle(cs.chip_bank)
+        ed = cs.edict_deck
+        for grp in (lambda e: e <= 9, lambda e: e > 9):
+            idx = [i for i, e in enumerate(ed) if grp(e)]
+            vals = [ed[i] for i in idx]
+            gs2.rng.shuffle(vals)
+            for i, e in zip(idx, vals):
+                ed[i] = e
+
     return gs2

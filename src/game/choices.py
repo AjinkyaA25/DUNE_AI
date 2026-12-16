@@ -510,6 +510,9 @@ def condition_met(gs: "GameState", p: "Player", key: str) -> Optional[bool]:
         return gs.sandworms_in_conflict.get(p.id, 0) > 0
     if key == "opp_combat_intrigue":
         return True        # depends on the other players' plays; don't block
+    if key.startswith("cs_"):
+        cs = getattr(gs, "cs", None)
+        return bool(cs is not None and cs.cond(key[3:], p))
     return None
 
 
@@ -551,6 +554,10 @@ def effect_possible(gs: "GameState", p: "Player", e: Dict) -> bool:
                 return True
         elif k == "bl_choose":
             if any(effect_possible(gs, p, o) for o in v.get("options", []) if o):
+                return True
+        elif k.startswith(("cs_", "if_cs_")):
+            cs = getattr(gs, "cs", None)
+            if cs is not None and cs.effect_possible(p, k, v):
                 return True
         elif k.startswith("if_"):
             ok = condition_met(gs, p, k[3:])

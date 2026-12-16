@@ -678,6 +678,8 @@ class Player:
         Returns:
             Number of cards in play with this tag
         """
+        if getattr(self, "cs_all_bene", False) and getattr(tag, "value", "") == "bene_gesserit":
+            return len(self.in_play)          # Alia: all your cards are Bene Gesserit cards
         count = 0
         for card in self.in_play:
             if card.has_tag(tag):

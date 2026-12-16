@@ -138,6 +138,9 @@ class EffectResolver:
             return getattr(player, "units_deployed_this_turn", 0) >= int(key.rsplit("_", 1)[1])
         if key == "has_contract":                    # CHOAM Demands' waiting completion
             return bool(getattr(player, "contracts_active", []))
+        if key.startswith("cs_"):                    # Conspiracy conditions
+            cs = getattr(game_state, "cs", None)
+            return bool(cs is not None and cs.cond(key[3:], player))
         from src.game.cards.card import CardTag
         _tag = {"bene": CardTag.BENE_GESSERIT, "fremen": CardTag.FREMEN,
                 "emperor": CardTag.EMPEROR, "spacing": CardTag.SPACING_GUILD}
@@ -237,6 +240,10 @@ class EffectResolver:
         if _bl is not None and any(k.startswith(("bl_", "if_bl_")) or k == "command"
                                    for k in effect):
             _bl.resolve_effect(effect, player)
+        _cs = getattr(game_state, "cs", None)
+        if _cs is not None and any(k.startswith(("cs_", "if_cs_")) for k in effect):
+            _cs.resolve_effect({k: v for k, v in effect.items()
+                                if k.startswith(("cs_", "if_cs_"))}, player)
         # ===== SELF-REFERENTIAL requests (drained later with the card ref) =====
         # Recorded here so they fire even when nested in a conditional that
         # only resolved because its precondition was true.
